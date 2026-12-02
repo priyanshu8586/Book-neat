@@ -3,12 +3,11 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../app/auth-context'
 import { Alert, Button, Field } from '../components/ui/Form'
-import { friendlyAuthError } from '../lib/authErrors'
 import { errorText } from '../lib/api'
 import { effectivePlan, getMySubscription, openBillingPortal } from '../lib/billing'
 import { useAsync } from '../lib/useAsync'
 import { supabase } from '../lib/supabase'
-import { validateAvatar, validateName, validatePassword } from '../lib/validators'
+import { validateAvatar, validateName } from '../lib/validators'
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -185,76 +184,16 @@ function ProfileCard() {
   )
 }
 
-function PasswordCard() {
-  const [password, setPassword] = useState('')
-  const [confirm, setConfirm] = useState('')
-  const [errors, setErrors] = useState<{ password?: string; confirm?: string }>({})
-  const [status, setStatus] = useState<{ kind: 'error' | 'success'; text: string } | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault()
-    if (busy) return
-    setStatus(null)
-    const next = {
-      password: validatePassword(password) ?? undefined,
-      confirm: confirm === password ? undefined : 'Passwords do not match.',
-    }
-    setErrors(next)
-    if (next.password || next.confirm) return
-    setBusy(true)
-    const { error } = await supabase.auth.updateUser({ password })
-    setBusy(false)
-    if (error) setStatus({ kind: 'error', text: friendlyAuthError(error.message) })
-    else {
-      setStatus({ kind: 'success', text: 'Password changed.' })
-      setPassword('')
-      setConfirm('')
-    }
-  }
-
-  return (
-    <Card title="Password">
-      <form onSubmit={onSubmit} noValidate className="grid gap-4">
-        {status && <Alert kind={status.kind}>{status.text}</Alert>}
-        <Field
-          label="New password"
-          type="password"
-          autoComplete="new-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          error={errors.password}
-          hint="At least 8 characters, with a letter and a number."
-        />
-        <Field
-          label="Confirm new password"
-          type="password"
-          autoComplete="new-password"
-          value={confirm}
-          onChange={(e) => setConfirm(e.target.value)}
-          error={errors.confirm}
-        />
-        <div>
-          <Button type="submit" loading={busy}>
-            Change password
-          </Button>
-        </div>
-      </form>
-    </Card>
-  )
-}
-
 export default function Account() {
   const { profile } = useAuth()
   return (
     <div className="mx-auto max-w-2xl px-4 pt-12 sm:px-6">
       <h1 className="font-display text-4xl font-semibold text-ink">Account</h1>
-      <p className="mt-2 text-muted">Manage your profile, plan and password.</p>
+      <p className="mt-2 text-muted">Manage your profile and plan.</p>
       <div className="mt-8 grid gap-6">
         {/* key forces the form to pick up the loaded profile name */}
         <ProfileCard key={profile?.id ?? 'none'} />
         <BillingCard />
-        <PasswordCard />
       </div>
     </div>
   )
