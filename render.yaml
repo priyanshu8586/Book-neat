@@ -1,0 +1,32 @@
+# Render blueprint for the BookNest API. The website goes to Vercel (see docs/DEPLOYMENT.md).
+services:
+  - type: web
+    name: booknest-api
+    runtime: node
+    rootDir: server
+    plan: free
+    # --include=dev because TypeScript is a dev dependency and Render sets NODE_ENV=production during the build.
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # Exact address of the website (Vercel), no trailing slash. Several: separate with commas.
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # Payments, TEST mode only. Optional until you set up Stripe.
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_STANDARD
+        sync: false
+      - key: STRIPE_PRICE_PREMIUM
+        sync: false
