@@ -22,6 +22,7 @@ const Register = lazy(() => import('./pages/auth/Register'))
 const ForgotPassword = lazy(() => import('./pages/auth/ForgotPassword'))
 const ResetPassword = lazy(() => import('./pages/auth/ResetPassword'))
 const Account = lazy(() => import('./pages/Account'))
+const Subscription = lazy(() => import('./pages/Subscription'))
 const Reader = lazy(() => import('./pages/Reader'))
 const Overview = lazy(() => import('./pages/dashboard/Overview'))
 const MyBooks = lazy(() => import('./pages/dashboard/MyBooks'))
@@ -64,6 +65,7 @@ const router = createBrowserRouter([
       { path: 'forgot-password', element: <ForgotPassword /> },
       { path: 'reset-password', element: <ResetPassword /> },
       { path: 'account', element: <RequireAuth><Account /></RequireAuth> },
+      { path: 'subscription', element: <RequireAuth><Subscription /></RequireAuth> },
       { path: 'read/:slug', element: <RequireAuth><Reader /></RequireAuth> },
       {
         path: 'dashboard',

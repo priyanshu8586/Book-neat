@@ -1,4 +1,4 @@
-import { Bell, BookOpen, LayoutDashboard, ShieldCheck, LogOut, Menu, Moon, Sun, User, X } from 'lucide-react'
+import { Bell, BookOpen, CreditCard, LayoutDashboard, ShieldCheck, LogOut, Menu, Moon, Sun, User, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../app/auth-context'
@@ -86,6 +86,14 @@ function AccountMenu() {
             className="flex items-center gap-2 menu-item rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2"
           >
             <User size={16} aria-hidden /> Account
+          </Link>
+          <Link
+            role="menuitem"
+            to="/subscription"
+            onClick={() => setOpen(false)}
+            className="menu-item flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2"
+          >
+            <CreditCard size={16} aria-hidden /> Subscription
           </Link>
           <button
             role="menuitem"
@@ -207,6 +215,11 @@ export function Navbar() {
                   <li>
                     <NavLink to="/account" className={(s) => `${linkClass(s)} block !rounded-2xl !py-2.5`}>
                       Account
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink to="/subscription" className={(s) => `${linkClass(s)} block !rounded-2xl !py-2.5`}>
+                      Subscription
                     </NavLink>
                   </li>
                   <li>

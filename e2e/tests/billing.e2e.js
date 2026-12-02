@@ -76,29 +76,29 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth > 
   { const { st, ctx, page } = await setup(browser, { sub: { plan: 'standard', status: 'active', current_period_end: future, cancel_at_period_end: false, stripe_customer_id: 'cus_1' } });
     await page.goto(B + '/plans'); await page.getByRole('link', { name: 'Change in Manage billing' }).waitFor();
     check('standard subscriber: no second checkout offered, points to Manage billing', (await page.getByRole('button', { name: /Subscribe/ }).count()) === 0 && (await page.getByRole('link', { name: 'Change in Manage billing' }).count()) === 1);
-    await page.goto(B + '/account'); await page.getByText(/Renews on/).waitFor();
+    await page.goto(B + '/subscription'); await page.getByText(/Renews on/).waitFor();
     const t = await page.locator('main').innerText();
     check('account shows Standard + renewal date', /Standard/.test(t) && /Renews on/.test(t) && /2031/.test(t), t.slice(0, 300));
     await page.getByRole('button', { name: 'Manage billing' }).click(); await page.getByRole('heading', { name: 'STRIPE PORTAL' }).waitFor();
     check('Manage billing opens the Stripe portal via the API', st.calls.some((c) => c.p === '/billing/portal' && c.auth)); await ctx.close(); }
 
   { const { ctx, page } = await setup(browser, { sub: { plan: 'premium', status: 'active', current_period_end: future, cancel_at_period_end: true, stripe_customer_id: 'cus_1' } });
-    await page.goto(B + '/account'); await page.getByText(/cancelled, no further charges/).waitFor(); check('cancel-at-period-end shows "Ends on … (cancelled)"', /Ends on/.test(await page.locator('main').innerText())); await ctx.close(); }
+    await page.goto(B + '/subscription'); await page.getByText(/cancelled, no further charges/).waitFor(); check('cancel-at-period-end shows "Ends on … (cancelled)"', /Ends on/.test(await page.locator('main').innerText())); await ctx.close(); }
   { const { ctx, page } = await setup(browser, { sub: { plan: 'standard', status: 'canceled', current_period_end: future, cancel_at_period_end: false, stripe_customer_id: 'cus_1' } });
-    await page.goto(B + '/account'); await page.getByText(/Current plan:\s*[A-Za-z]/).waitFor(); const t = await page.locator('main').innerText();
+    await page.goto(B + '/subscription'); await page.getByText(/Current plan:\s*[A-Za-z]/).waitFor(); const t = await page.locator('main').innerText();
     check('canceled subscription counts as Free (and offers View plans + Manage billing)', /Current plan:\s*Free/.test(t) && (await page.getByRole('link', { name: 'View plans' }).count()) === 1 && (await page.getByRole('button', { name: 'Manage billing' }).count()) === 1, t.slice(0, 200)); await ctx.close(); }
   { const { ctx, page } = await setup(browser, { sub: { plan: 'standard', status: 'active', current_period_end: '2020-01-01T00:00:00Z', cancel_at_period_end: false, stripe_customer_id: 'cus_1' } });
-    await page.goto(B + '/account'); await page.getByText(/Current plan:\s*[A-Za-z]/).waitFor(); check('expired period counts as Free', /Current plan:\s*Free/.test(await page.locator('main').innerText())); await ctx.close(); }
+    await page.goto(B + '/subscription'); await page.getByText(/Current plan:\s*[A-Za-z]/).waitFor(); check('expired period counts as Free', /Current plan:\s*Free/.test(await page.locator('main').innerText())); await ctx.close(); }
   { const { ctx, page } = await setup(browser, { sub: { plan: 'standard', status: 'past_due', current_period_end: future, cancel_at_period_end: false, stripe_customer_id: 'cus_1' } });
-    await page.goto(B + '/account'); await page.getByText(/last payment failed/).waitFor(); check('past_due shows a failed-payment warning', true); await ctx.close(); }
+    await page.goto(B + '/subscription'); await page.getByText(/last payment failed/).waitFor(); check('past_due shows a failed-payment warning', true); await ctx.close(); }
 
   { const { st, ctx, page } = await setup(browser, { subSeq: [null, null, { plan: 'premium', status: 'active', current_period_end: future, cancel_at_period_end: false, stripe_customer_id: 'cus_1' }] });
     await page.goto(B + '/account?billing=success'); await page.getByText(/being activated/).waitFor(); check('after payment: "being activated" while webhook is pending', true);
     await page.getByText(/Your Premium plan is active/).waitFor({ timeout: 10000 }); check('then updates by itself once the webhook has landed (no manual refresh)', true); await ctx.close(); }
 
   { const { ctx, page, errors } = await setup(browser, { width: 375, sub: null }); const bad = [];
-    for (const r of ['/plans', '/account']) { await page.goto(B + r); await page.waitForTimeout(600); if (await overflow(page)) bad.push(r); }
-    check('375px: no sideways scrolling on /plans and /account', bad.length === 0, bad.join()); await page.goto(B + '/plans'); await page.getByRole('button', { name: 'Subscribe to Standard' }).waitFor(); await page.screenshot({ path: path.join(DIR, 'plans-mobile.png') });
+    for (const r of ['/plans', '/account', '/subscription']) { await page.goto(B + r); await page.waitForTimeout(600); if (await overflow(page)) bad.push(r); }
+    check('375px: no sideways scrolling on /plans, /account and /subscription', bad.length === 0, bad.join()); await page.goto(B + '/plans'); await page.getByRole('button', { name: 'Subscribe to Standard' }).waitFor(); await page.screenshot({ path: path.join(DIR, 'plans-mobile.png') });
     check('no console errors (mobile)', errors.length === 0, errors.join('|')); await ctx.close(); }
   { const { ctx, page } = await setup(browser, { sub: null }); await page.goto(B + '/plans'); await page.getByRole('button', { name: 'Subscribe to Standard' }).waitFor(); await page.screenshot({ path: path.join(DIR, 'plans-desktop.png') }); await ctx.close(); }
 
