@@ -16,7 +16,7 @@ const LINKS = [
 ]
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
-  `rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
+  `nav-link rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
     isActive ? 'bg-primary text-white' : 'text-muted hover:bg-surface-2 hover:text-ink'
   }`
 
@@ -49,7 +49,7 @@ function AccountMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Account menu"
-        className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-primary/15 font-semibold text-link"
+        className="hover-lift grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-primary/15 font-semibold text-link hover:ring-2 hover:ring-primary/40"
       >
         {profile?.avatar_url ? (
           <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" />
@@ -67,23 +67,23 @@ function AccountMenu() {
             role="menuitem"
             to="/dashboard"
             onClick={() => setOpen(false)}
-            className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2"
+            className="flex items-center gap-2 menu-item rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2"
           >
             <LayoutDashboard size={16} aria-hidden /> Dashboard
           </Link>
           {profile?.role === 'admin' && (
-            <Link role="menuitem" to="/admin" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2">
+            <Link role="menuitem" to="/admin" onClick={() => setOpen(false)} className="flex items-center gap-2 menu-item rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2">
               <ShieldCheck size={16} aria-hidden /> Admin
             </Link>
           )}
-          <Link role="menuitem" to="/notifications" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2">
+          <Link role="menuitem" to="/notifications" onClick={() => setOpen(false)} className="flex items-center gap-2 menu-item rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2">
             <Bell size={16} aria-hidden /> Notifications
           </Link>
           <Link
             role="menuitem"
             to="/account"
             onClick={() => setOpen(false)}
-            className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2"
+            className="flex items-center gap-2 menu-item rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-2"
           >
             <User size={16} aria-hidden /> Account
           </Link>
@@ -95,7 +95,7 @@ function AccountMenu() {
               await signOut()
               navigate('/')
             }}
-            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-ink hover:bg-surface-2"
+            className="flex w-full items-center gap-2 menu-item rounded-xl px-3 py-2 text-left text-sm text-ink hover:bg-surface-2"
           >
             <LogOut size={16} aria-hidden /> Log out
           </button>
@@ -143,7 +143,7 @@ export function Navbar() {
             type="button"
             onClick={toggle}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="grid h-9 w-9 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            className="hover-lift grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink"
           >
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
@@ -153,10 +153,10 @@ export function Navbar() {
               <AccountMenu />
             ) : (
               <div className="hidden items-center gap-1 sm:flex">
-                <Link to="/login" className="rounded-full px-3.5 py-1.5 text-sm font-medium text-ink hover:bg-surface-2">
+                <Link to="/login" className="hover-lift rounded-full px-3.5 py-1.5 text-sm font-medium text-ink hover:bg-surface-2">
                   Log in
                 </Link>
-                <Link to="/register" className="rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-white hover:opacity-90">
+                <Link to="/register" className="hover-lift rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-white hover:opacity-90">
                   Sign up
                 </Link>
               </div>
@@ -168,7 +168,7 @@ export function Navbar() {
             aria-expanded={open}
             aria-controls="mobile-menu"
             aria-label={open ? 'Close menu' : 'Open menu'}
-            className="grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink lg:hidden"
+            className="hover-lift grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink lg:hidden"
           >
             {open ? <X size={20} /> : <Menu size={20} />}
           </button>

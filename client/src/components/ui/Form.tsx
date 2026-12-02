@@ -50,7 +50,7 @@ export function Button({ loading, variant = 'primary', children, disabled, class
   return (
     <button
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-60 ${styles} ${className}`}
+      className={`hover-lift inline-flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-60 ${styles} ${className}`}
       {...props}
     >
       {loading && <Loader2 size={16} className="animate-spin" aria-hidden />}
