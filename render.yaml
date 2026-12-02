@@ -44,9 +44,9 @@ services:
         value: "22"
       # Public values by design (they end up in the browser). Never put the secret/service_role key here.
       - key: VITE_SUPABASE_URL
-        value: __SUPABASE_URL__
+        value: https://eeafgmknpqvdkmsshdlf.supabase.co
       - key: VITE_SUPABASE_ANON_KEY
-        value: __PUBLISHABLE_KEY__
+        value: sb_publishable_usUMx96dmG9R40651j-hkQ_qAVEI2_x
       - key: VITE_API_URL
         value: https://booknest-api-vmu7.onrender.com
     routes:
