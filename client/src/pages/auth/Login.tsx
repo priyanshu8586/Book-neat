@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../../app/auth-context'
 import { AuthShell } from '../../components/layout/AuthShell'
 import { Alert, Button, Field } from '../../components/ui/Form'
 import { friendlyAuthError } from '../../lib/authErrors'
@@ -7,6 +8,7 @@ import { supabase, supabaseConfigured } from '../../lib/supabase'
 import { validateEmail } from '../../lib/validators'
 
 export default function Login() {
+  const { finishRecovery } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
@@ -36,6 +38,7 @@ export default function Login() {
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
     setBusy(false)
     // On success the AuthProvider picks up the session and RedirectIfAuthed navigates away.
+    if (!error) finishRecovery() // a real password login ends any half-used reset link
     if (error) {
       setFormError(friendlyAuthError(error.message))
       setNeedsVerify(error.message.toLowerCase().includes('email not confirmed'))

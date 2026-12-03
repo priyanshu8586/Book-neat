@@ -1,5 +1,6 @@
 import type { Session } from '@supabase/supabase-js'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { endRecovery, isRecovering, RECOVERY_KEY, startRecovery } from '../lib/recovery'
 import { supabase, supabaseConfigured } from '../lib/supabase'
 import { AuthContext, type Profile } from './auth-context'
 
@@ -8,6 +9,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [sessionReady, setSessionReady] = useState(!supabaseConfigured)
   const [profileReady, setProfileReady] = useState(true)
+  const [recovery, setRecovery] = useState(isRecovering)
 
   // 1. Track the Supabase session. The callback only stores it; no queries inside (avoids auth deadlocks).
   useEffect(() => {
@@ -16,14 +18,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(data.session)
       setSessionReady(true)
     })
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        startRecovery()
+        setRecovery(true)
+      } else if (event === 'SIGNED_OUT') {
+        endRecovery()
+        setRecovery(false)
+      }
       setSession(next)
       setSessionReady(true)
     })
-    return () => sub.subscription.unsubscribe()
+    // Other tabs: keep the reset-link state in step.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === RECOVERY_KEY || e.key === null) setRecovery(isRecovering())
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      sub.subscription.unsubscribe()
+      window.removeEventListener('storage', onStorage)
+    }
   }, [])
 
-  const userId = session?.user.id ?? null
+  const finishRecovery = useCallback(() => {
+    endRecovery()
+    setRecovery(false)
+  }, [])
+
+  // While a reset link is half-used, nobody is "signed in" as far as the app is concerned.
+  const activeSession = recovery ? null : session
+  const userId = activeSession?.user.id ?? null
 
   const loadProfile = useCallback(async (id: string) => {
     const { data } = await supabase
@@ -64,14 +88,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({
-      session,
-      user: session?.user ?? null,
+      session: activeSession,
+      user: activeSession?.user ?? null,
       profile,
       loading: !sessionReady || !profileReady,
+      recovery,
+      finishRecovery,
       signOut,
       refreshProfile,
     }),
-    [session, profile, sessionReady, profileReady, signOut, refreshProfile],
+    [activeSession, profile, sessionReady, profileReady, recovery, finishRecovery, signOut, refreshProfile],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -15,6 +15,10 @@ export interface AuthContextValue {
   profile: Profile | null
   /** True until the first session check (and profile load) finishes. */
   loading: boolean
+  /** True while someone opened a password-reset link but has not chosen a new password yet. They count as signed out. */
+  recovery: boolean
+  /** Call after the new password is saved (or after a normal password login) to end recovery mode. */
+  finishRecovery: () => void
   signOut: () => Promise<void>
   refreshProfile: () => Promise<void>
 }

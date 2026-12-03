@@ -31,7 +31,7 @@ execFileSync('python3', [path.join(here, 'fixtures', 'mkepub.py')], { cwd: work,
   fs.writeFileSync(path.join(work, 'big.pdf'), Buffer.concat([fs.readFileSync(path.join(work, 'book.pdf')), Buffer.alloc(51 * 1024 * 1024)]))
 
   let failed = 0
-  for (const t of ['reader', 'author', 'admin', 'billing']) {
+  for (const t of ['reader', 'author', 'admin', 'billing', 'recovery']) {
     console.log(`\n> ${t}.e2e.js`)
     const r = spawnSync('node', [path.join(here, 'tests', `${t}.e2e.js`)], { stdio: 'inherit', env: { ...process.env, E2E_DIR: work } })
     if (r.status !== 0) failed++

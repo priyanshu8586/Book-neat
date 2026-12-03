@@ -10,7 +10,7 @@ import { validatePassword } from '../../lib/validators'
 
 /** Landing page for the password-reset email link. Supabase signs the user in via the link first. */
 export default function ResetPassword() {
-  const { user, loading } = useAuth()
+  const { recovery, finishRecovery, loading } = useAuth()
   const navigate = useNavigate()
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -20,7 +20,7 @@ export default function ResetPassword() {
 
   if (loading) return <PageFallback />
 
-  if (!user) {
+  if (!recovery) {
     return (
       <AuthShell title="Link expired">
         <div className="grid gap-4">
@@ -48,7 +48,10 @@ export default function ResetPassword() {
     const { error } = await supabase.auth.updateUser({ password })
     setBusy(false)
     if (error) setFormError(friendlyAuthError(error.message))
-    else navigate('/account', { replace: true })
+    else {
+      finishRecovery()
+      navigate('/account', { replace: true })
+    }
   }
 
   return (

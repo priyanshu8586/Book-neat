@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { markRecoveryFromUrl } from './recovery'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -15,6 +16,9 @@ const unconfiguredFetch: typeof fetch = async () =>
     status: 400,
     headers: { 'Content-Type': 'application/json' },
   })
+
+// A password-reset link must be noticed before the client reads (and clears) the address bar.
+markRecoveryFromUrl()
 
 export const supabase = createClient(url ?? 'http://localhost:54321', anonKey ?? 'missing-anon-key', {
   global: supabaseConfigured ? {} : { fetch: unconfiguredFetch },
