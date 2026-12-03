@@ -85,12 +85,17 @@ export interface AdminPlans {
   /** False until the 05_plans.sql step has been run (cards then show the built-in defaults). */
   stored: boolean
   prices: { free: string; standard: string | null; premium: string | null }
+  /** Whole currency units of the current price, to pre-fill the price box. */
+  amounts: { standard: number | null; premium: number | null }
 }
 export interface AdminSub {
   id: string
+  user_id: string
   user_name: string
   plan: string
   status: string
   current_period_end: string | null
   cancel_at_period_end: boolean
+  manual_grant: boolean
+  stripe_managed: boolean
 }

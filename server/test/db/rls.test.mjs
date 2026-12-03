@@ -270,6 +270,20 @@ await t('plan cards: the database refuses a hidden Free plan, bad plan ids and o
   await as('service', async (q) => denied(q(`update public.plan_settings set blurb=$1 where plan='free'`, ['y'.repeat(121)]), '23514'))
   await as('service', async (q) => denied(q(`update public.plan_settings set features=$1 where plan='free'`, [Array.from({ length: 9 }, (_, i) => `f${i}`)]), '23514'))
 })
+await t('stored prices: the server can save price ids; browsers cannot change them', async () => {
+  await as('service', async (q) => { await q(`update public.plan_settings set stripe_price_ids=array['price_a','price_b'] where plan='standard'`); assert.deepEqual((await q(`select stripe_price_ids from public.plan_settings where plan='standard'`)).rows[0].stripe_price_ids, ['price_a', 'price_b']) })
+  for (const who of ['anon', READER, ADMIN]) await as(who, async (q) => denied(q(`update public.plan_settings set stripe_price_ids=array['x'] where plan='standard'`)))
+})
+await t('manual plans: manual_grant defaults to false; the server can set it; readers cannot change their own subscription', async () => {
+  await as('service', async (q) => {
+    await q(`update public.subscriptions set plan='premium', manual_grant=true, current_period_end=null where user_id=$1`, [READER])
+    const r = (await q(`select plan, manual_grant from public.subscriptions where user_id=$1`, [READER])).rows[0]
+    assert.equal(r.plan, 'premium'); assert.equal(r.manual_grant, true)
+    await q(`update public.subscriptions set plan='free', manual_grant=false where user_id=$1`, [READER])
+  })
+  await as(READER, async (q) => { let n = 0; try { n = (await q(`update public.subscriptions set plan='premium', manual_grant=true where user_id=$1`, [READER])).rowCount } catch (e) { assert.equal(e.code, '42501') } assert.equal(n, 0) })
+  assert.equal((await run(`select plan from public.subscriptions where user_id=$1`, [READER])).rows[0].plan, 'free')
+})
 
 console.log(`\n${passed} passed`)
 await db.end(); cleanup()

@@ -2,7 +2,8 @@ import type { RequestHandler } from 'express'
 import type Stripe from 'stripe'
 import { env } from '../config/env.js'
 import { supabaseAdmin } from '../services/supabase.js'
-import { getStripe, planForPrice } from '../services/stripe.js'
+import { resolvePlanForPrice } from '../services/plans.js'
+import { getStripe } from '../services/stripe.js'
 
 type Status = 'active' | 'trialing' | 'past_due' | 'canceled' | 'incomplete'
 const STATUS: Record<string, Status> = {
@@ -31,7 +32,7 @@ async function syncSubscription(sub: Stripe.Subscription) {
   const userId = await userIdFor(customerId, sub.metadata?.user_id)
   if (!userId) return // not one of ours
   const item = sub.items.data[0]
-  const plan = planForPrice(item?.price?.id)
+  const plan = await resolvePlanForPrice(item?.price?.id)
   const status = STATUS[sub.status] ?? 'incomplete'
   // Unknown price => never grant a paid plan.
   const effectivePlan = plan && status !== 'canceled' ? plan : 'free'
@@ -46,6 +47,7 @@ async function syncSubscription(sub: Stripe.Subscription) {
       stripe_subscription_id: sub.id,
       current_period_end: end ? new Date(end * 1000).toISOString() : null,
       cancel_at_period_end: Boolean(sub.cancel_at_period_end),
+      manual_grant: false, // a real Stripe subscription replaces any plan an admin gave by hand
     },
     { onConflict: 'user_id' },
   )

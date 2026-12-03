@@ -5,8 +5,8 @@ import { badRequest, conflict, HttpError } from '../lib/errors.js'
 import { requireAuth } from '../middleware/auth.js'
 import { rateLimit } from 'express-rate-limit'
 import { supabaseAdmin } from '../services/supabase.js'
-import { loadCards } from '../services/plans.js'
-import { getStripe, priceIdFor, stripeConfigured, type PaidPlan } from '../services/stripe.js'
+import { currentPriceId, loadCards } from '../services/plans.js'
+import { getStripe, stripeConfigured, type PaidPlan } from '../services/stripe.js'
 
 export const billingRouter = Router()
 
@@ -21,24 +21,33 @@ const billingLimiter = rateLimit({
 const returnBase = () => env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/$/, '')
 
 // ---- Plans (public): which plans can actually be bought, with the real price from Stripe ----------
-const priceCache = new Map<string, { at: number; label: string | null }>()
-export async function priceLabel(plan: PaidPlan): Promise<string | null> {
-  const id = priceIdFor(plan)
+export interface PriceInfo {
+  label: string
+  /** In whole currency units, e.g. 4.99 */
+  amount: number
+  currency: string
+  interval: string
+}
+const priceCache = new Map<string, { at: number; info: PriceInfo | null }>()
+export async function priceInfo(plan: PaidPlan): Promise<PriceInfo | null> {
+  const id = await currentPriceId(plan)
   if (!id || !stripeConfigured()) return null
   const hit = priceCache.get(id)
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.label
-  let label: string | null = null
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.info
+  let info: PriceInfo | null = null
   try {
     const p = await getStripe().prices.retrieve(id)
     if (p.unit_amount !== null && p.recurring) {
-      label = `${new Intl.NumberFormat('en-US', { style: 'currency', currency: p.currency.toUpperCase() }).format(p.unit_amount / 100)} / ${p.recurring.interval}`
+      const label = `${new Intl.NumberFormat('en-US', { style: 'currency', currency: p.currency.toUpperCase() }).format(p.unit_amount / 100)} / ${p.recurring.interval}`
+      info = { label, amount: p.unit_amount / 100, currency: p.currency, interval: p.recurring.interval }
     }
   } catch {
-    label = null
+    info = null
   }
-  priceCache.set(id, { at: Date.now(), label })
-  return label
+  priceCache.set(id, { at: Date.now(), info })
+  return info
 }
+export const priceLabel = async (plan: PaidPlan): Promise<string | null> => (await priceInfo(plan))?.label ?? null
 
 billingRouter.get('/plans', async (_req, res) => {
   const [standard, premium, { cards }] = await Promise.all([priceLabel('standard'), priceLabel('premium'), loadCards()])
@@ -59,7 +68,7 @@ billingRouter.post('/checkout', requireAuth, billingLimiter, async (req, res) =>
   const { plan } = checkoutSchema.parse(req.body)
   const user = req.user!
   const stripe = getStripe()
-  const price = priceIdFor(plan)
+  const price = await currentPriceId(plan)
   if (!price) throw new HttpError(503, 'This plan is not available yet.', 'payments_unavailable')
   const { cards } = await loadCards()
   if (cards.find((c) => c.id === plan)?.visible === false) {

@@ -4,8 +4,10 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from '../lib/err
 import { slugify } from '../lib/slug.js'
 import { PLAN_IDS, type PlanId } from '../lib/planDefaults.js'
 import { requireAuth, requireRole } from '../middleware/auth.js'
-import { priceLabel } from './billing.js'
-import { isMissingTable, loadCards } from '../services/plans.js'
+import { priceInfo } from './billing.js'
+import { currentPriceId, isMissingTable, loadCards, storedPriceIds } from '../services/plans.js'
+import { getStripe, type PaidPlan } from '../services/stripe.js'
+import type Stripe from 'stripe'
 import { supabaseAdmin } from '../services/supabase.js'
 
 /**
@@ -412,29 +414,175 @@ adminRouter.patch('/authors/:id', async (req, res) => {
 
 // ---- Subscriptions and payments (read-only; money changes only via Stripe webhooks) ---------
 adminRouter.get('/subscriptions', async (req, res) => {
-  const q = paging.extend({ plan: z.enum(['free', 'standard', 'premium']).optional() }).parse(req.query)
+  const q = paging.extend({ plan: z.enum(['free', 'standard', 'premium']).optional(), q: z.string().optional() }).parse(req.query)
   const [from, to] = range(q)
+  let userIds: string[] | null = null
+  const term = q.q ? cleanQuery(q.q) : ''
+  if (term) {
+    const { data: found, error: findErr } = await supabaseAdmin.from('profiles').select('id').ilike('full_name', `%${term}%`).limit(200)
+    if (findErr) throw findErr
+    userIds = (found ?? []).map((p) => p.id)
+    if (userIds.length === 0) return void res.json({ items: [], total: 0 })
+  }
   let query = supabaseAdmin
     .from('subscriptions')
-    .select('id,user_id,plan,status,current_period_end,cancel_at_period_end,created_at', { count: 'exact' })
+    .select('id,user_id,plan,status,current_period_end,cancel_at_period_end,manual_grant,stripe_subscription_id,created_at', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range(from, to)
   if (q.plan) query = query.eq('plan', q.plan)
+  if (userIds) query = query.in('user_id', userIds)
   const { data, count: total, error } = await query
   if (error) throw error
   const ids = (data ?? []).map((s) => s.user_id)
   const { data: profs } = ids.length ? await supabaseAdmin.from('profiles').select('id,full_name').in('id', ids) : { data: [] as { id: string; full_name: string }[] }
   res.json({
-    items: (data ?? []).map((s) => ({ ...s, user_name: profs?.find((p) => p.id === s.user_id)?.full_name ?? '' })),
+    items: (data ?? []).map(({ stripe_subscription_id, ...s }) => ({
+      ...s,
+      manual_grant: Boolean(s.manual_grant),
+      stripe_managed: isStripeManaged({ ...s, stripe_subscription_id }),
+      user_name: profs?.find((p) => p.id === s.user_id)?.full_name ?? '',
+    })),
     total: total ?? 0,
   })
+})
+
+/** A paid plan that Stripe is billing right now. Only Stripe may change or cancel it. */
+function isStripeManaged(s: { plan: string; status: string; stripe_subscription_id?: string | null }) {
+  return Boolean(s.stripe_subscription_id) && s.plan !== 'free' && ['active', 'trialing', 'past_due'].includes(s.status)
+}
+
+const grantSchema = z.object({
+  plan: z.enum(['free', 'standard', 'premium']),
+  endsOn: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2027-01-31.')
+    .nullable()
+    .optional(),
+})
+
+/**
+ * Give someone a plan by hand (e.g. a free month), or put them back on Free. Refused while Stripe is billing them,
+ * because Stripe would keep charging a plan they no longer have (and its next webhook would overwrite this anyway).
+ */
+adminRouter.put('/subscriptions/:userId', async (req, res) => {
+  const { userId } = z.object({ userId: z.uuid('Invalid user id.') }).parse(req.params)
+  const body = grantSchema.parse(req.body)
+
+  const { data: person, error: personErr } = await supabaseAdmin.from('profiles').select('id').eq('id', userId).maybeSingle()
+  if (personErr) throw personErr
+  if (!person) throw notFound('User not found.')
+
+  const { data: existing, error: exErr } = await supabaseAdmin
+    .from('subscriptions')
+    .select('id,plan,status,stripe_subscription_id')
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (exErr) throw exErr
+  if (existing && isStripeManaged(existing)) {
+    throw conflict('This person pays through Stripe. Change or cancel their plan in Stripe (Manage billing), so they are not charged for a plan they no longer have.')
+  }
+
+  let periodEnd: string | null = null
+  if (body.plan === 'free') {
+    if (body.endsOn) throw badRequest('The Free plan has no end date.')
+  } else if (body.endsOn) {
+    const end = new Date(`${body.endsOn}T23:59:59Z`)
+    if (Number.isNaN(end.getTime()) || end.toISOString().slice(0, 10) !== body.endsOn) throw badRequest('That is not a real date.')
+    if (end.getTime() <= Date.now()) throw badRequest('The end date must be in the future.')
+    if (end.getTime() > Date.now() + 5 * 365 * 24 * 3600 * 1000) throw badRequest('The end date can be at most 5 years from now.')
+    periodEnd = end.toISOString()
+  }
+
+  const row = {
+    plan: body.plan,
+    status: 'active',
+    current_period_end: periodEnd,
+    cancel_at_period_end: false,
+    manual_grant: body.plan !== 'free',
+    updated_at: new Date().toISOString(),
+  }
+  if (existing) {
+    const { error } = await supabaseAdmin.from('subscriptions').update(row).eq('user_id', userId)
+    if (error) throw error
+  } else {
+    const { error } = await supabaseAdmin.from('subscriptions').insert({ user_id: userId, ...row })
+    if (error) throw error
+  }
+
+  // Tell the person. A failure here must not undo the change.
+  const label = body.plan[0].toUpperCase() + body.plan.slice(1)
+  await supabaseAdmin.from('notifications').insert({
+    user_id: userId,
+    title: 'Your plan was updated',
+    body: body.plan === 'free' ? 'An administrator moved your account to the Free plan.' : `An administrator gave you the ${label} plan${body.endsOn ? ` until ${body.endsOn}` : ''}.`,
+  })
+  res.json({ plan: body.plan, manual_grant: row.manual_grant, current_period_end: periodEnd })
 })
 
 // ---- Plan cards: the admin edits the words on the Plans page and whether a paid plan can be bought --------
 // Prices come from Stripe and the real limits are enforced in code, so neither is editable here.
 adminRouter.get('/plans', async (_req, res) => {
-  const [{ cards, stored }, standard, premium] = await Promise.all([loadCards(), priceLabel('standard'), priceLabel('premium')])
-  res.json({ cards, stored, prices: { free: 'Free', standard, premium } })
+  const [{ cards, stored }, standard, premium] = await Promise.all([loadCards(), priceInfo('standard'), priceInfo('premium')])
+  res.json({
+    cards,
+    stored,
+    prices: { free: 'Free', standard: standard?.label ?? null, premium: premium?.label ?? null },
+    // Whole currency units, used to pre-fill the "new price" box.
+    amounts: { standard: standard?.amount ?? null, premium: premium?.amount ?? null },
+  })
+})
+
+const priceSchema = z.object({ amount: z.number({ error: 'Enter the price as a number, like 4.99.' }).min(1, 'The price must be at least 1.00.').max(999, 'The price can be at most 999.00.') })
+
+/**
+ * Create a NEW Stripe price for a paid plan (Stripe prices are never edited, only replaced). New subscribers pay it;
+ * people who already subscribed keep their current price. Test-mode Stripe keys only (see services/stripe.ts).
+ */
+adminRouter.put('/plans/:plan/price', async (req, res) => {
+  const { plan } = z.object({ plan: z.enum(['standard', 'premium']) }).parse(req.params)
+  const { amount } = priceSchema.parse(req.body)
+  const cents = Math.round(amount * 100)
+  if (Math.abs(amount * 100 - cents) > 1e-6) throw badRequest('Use at most 2 decimals, like 4.99.')
+
+  const stripe = getStripe() // 503 unless a Stripe TEST key is configured
+  const known = await storedPriceIds()
+  const currentId = await currentPriceId(plan as PaidPlan)
+
+  let product: string
+  let currency = 'usd'
+  let interval: Stripe.PriceCreateParams.Recurring.Interval = 'month'
+  if (currentId) {
+    const old = await stripe.prices.retrieve(currentId)
+    if (!old.recurring) throw conflict('The current Stripe price is not a subscription price, so it cannot be replaced here.')
+    if (old.unit_amount === cents) throw conflict('That is already the price.')
+    product = typeof old.product === 'string' ? old.product : old.product.id
+    currency = old.currency
+    interval = old.recurring.interval as Stripe.PriceCreateParams.Recurring.Interval
+  } else {
+    const { cards } = await loadCards()
+    product = (await stripe.products.create({ name: `BookNest ${cards.find((c) => c.id === plan)?.name ?? plan}`, metadata: { plan } })).id
+  }
+
+  const created = await stripe.prices.create({ product, unit_amount: cents, currency, recurring: { interval }, metadata: { plan, set_by: 'admin' } })
+
+  // Remember it, oldest first (the last one is the one new subscribers pay). Older ids stay so earlier subscribers keep their plan.
+  const ids = [...known[plan as PaidPlan].filter((x) => x !== created.id), created.id]
+  const { data: updated, error } = await supabaseAdmin.from('plan_settings').update({ stripe_price_ids: ids, updated_at: new Date().toISOString() }).eq('plan', plan).select('plan')
+  if (error) {
+    if (isMissingTable(error) || /stripe_price_ids/.test(error.message ?? '')) {
+      throw new HttpError(503, 'Price editing is not set up yet. Run supabase/05_plans.sql in the Supabase SQL Editor first.', 'plans_not_set_up')
+    }
+    throw error
+  }
+  if (!updated || updated.length === 0) {
+    const defaults = (await loadCards()).cards.find((c) => c.id === plan)!
+    const { error: insErr } = await supabaseAdmin
+      .from('plan_settings')
+      .insert({ plan, name: defaults.name, blurb: defaults.blurb, features: defaults.features, is_visible: defaults.visible, stripe_price_ids: ids })
+    if (insErr) throw insErr
+  }
+  const info = await priceInfo(plan as PaidPlan)
+  res.json({ price: info?.label ?? null, amount: info?.amount ?? amount })
 })
 
 const planSchema = z.object({

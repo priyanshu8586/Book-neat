@@ -1,8 +1,11 @@
 -- BookNest: editable plan cards (name, short line, feature list, shown/hidden) for the Free, Standard and Premium plans.
 -- Run this in the Supabase SQL Editor AFTER 01 to 04. Safe to run more than once.
 --
--- What this controls: the TEXT on the Plans page and whether a paid plan can be bought.
--- What it does NOT control: prices (they come from Stripe) and the real limits (they are enforced by the server).
+-- What this file adds:
+--   * plan_settings: the TEXT on the Plans page, whether a paid plan can be bought, and the Stripe price ids
+--     the admin created from the Subscriptions page (so the admin can change a price without touching Render).
+--   * subscriptions.manual_grant: marks a plan an admin gave by hand (no Stripe payment behind it).
+-- The real limits (20 free books, which books need a plan) are still enforced by the server, not by this text.
 
 create table if not exists public.plan_settings (
   plan        text primary key check (plan in ('free', 'standard', 'premium')),
@@ -32,3 +35,10 @@ insert into public.plan_settings (plan, name, blurb, features) values
   ('premium', 'Premium', 'For readers who want it all.',
     array['All eligible subscription books', 'Unlimited personal library', 'Reading progress and bookmarks on every device'])
 on conflict (plan) do nothing;
+
+-- Price ids the admin created from the Subscriptions page, oldest first; the LAST one is the price new subscribers pay.
+-- Older ids stay in the list so people who subscribed earlier keep their plan (they keep paying their old price).
+alter table public.plan_settings add column if not exists stripe_price_ids text[] not null default '{}';
+
+-- A plan given by an admin by hand (for example a free month). Stripe webhooks reset this to false.
+alter table public.subscriptions add column if not exists manual_grant boolean not null default false;

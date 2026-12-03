@@ -116,4 +116,26 @@ await ok('webhook: invoice.payment_failed recorded as failed', async () => { awa
 await ok('webhook: unrelated event types acknowledged', async () => assert.equal((await hook(evt('customer.created', { id: 'cus_x' }))).status, 200))
 await ok('access: paid plan now unlocks premium reading (entitlements uses synced row)', async () => { const { activePlan } = await import('../src/services/entitlements.ts'); assert.equal(await activePlan(U), 'premium'); subOf(U).current_period_end = '2020-01-01T00:00:00Z'; assert.equal(await activePlan(U), 'free', 'expired period → free') })
 
+await ok('prices: the current price is the newest one the admin created; the environment price is the fallback', async () => {
+  const { currentPriceId } = await import('../src/services/plans.ts')
+  assert.equal(await currentPriceId('standard'), 'price_std', 'no admin price yet: environment price')
+  db.plan_settings.push({ plan: 'standard', name: 'Standard', blurb: '', features: ['a b c'], is_visible: true, stripe_price_ids: ['price_old1', 'price_old2'] })
+  assert.equal(await currentPriceId('standard'), 'price_old2', 'the last stored id is the current price')
+  assert.equal(await currentPriceId('premium'), 'price_prem', 'plans without an admin price still use the environment price')
+})
+await ok('prices: checkout charges the current price (the one new subscribers see)', async () => {
+  const U3 = '00000000-0000-4000-8000-0000000000cc'; tokens.tu3 = U3; if (!db.profiles.some((p) => p.id === U3)) db.profiles.push({ id: U3, role: 'reader', status: 'active' }); sent.sessions.length = 0
+  const r = await post('/billing/checkout', { t: 'tu3', json: { plan: 'standard' } }); assert.equal(r.status, 200, `status ${r.status}`)
+  assert.equal(sent.sessions.at(-1).line_items[0].price, 'price_old2')
+})
+await ok('prices: someone who subscribed at an OLD admin-created price keeps their plan; unknown prices still grant nothing', async () => {
+  await hook(evt('customer.subscription.updated', subObj('price_old1', 'active', U))); assert.equal(subOf(U).plan, 'standard', 'older price id still maps to Standard')
+  await hook(evt('customer.subscription.updated', subObj('price_unknown', 'active', U))); assert.equal(subOf(U).plan, 'free', 'unknown price grants nothing')
+  db.plan_settings.length = 0
+})
+await ok('webhook: a real Stripe subscription replaces a plan an admin gave by hand', async () => {
+  Object.assign(subOf(U), { plan: 'premium', manual_grant: true, stripe_subscription_id: null })
+  await hook(evt('customer.subscription.updated', subObj('price_std', 'active', U))); assert.equal(subOf(U).plan, 'standard'); assert.equal(subOf(U).manual_grant, false)
+})
+
 console.log(`\n${n} passed`); srv.close(); sb.close()

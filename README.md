@@ -65,7 +65,7 @@ Never put the Supabase **service role** key, the Stripe secret key or the webhoo
 |---|---|---|
 | API integration (file checks, admin, Stripe) | `cd server && npm test` | Node only |
 | Database rules on a real PostgreSQL | `cd server && npm run test:db` | PostgreSQL 16 server binaries |
-| Browser tests (176 checks) | `cd e2e && npm install && npm test` | Python 3, Chromium |
+| Browser tests (190 checks) | `cd e2e && npm install && npm test` | Python 3, Chromium |
 | Website type check, lint, build | `cd client && npx tsc -b && npm run lint && npm run build` | Node only |
 
 What these tests do **not** cover (real Supabase, real Stripe, screen readers) is listed as a manual checklist in [docs/TESTING.md](docs/TESTING.md). Read [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for the honest state of everything.

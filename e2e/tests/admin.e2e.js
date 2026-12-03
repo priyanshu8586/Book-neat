@@ -29,7 +29,11 @@ const state = () => ({
     { id: 'standard', name: 'Standard', blurb: 'For regular readers.', features: ['Eligible premium books', 'Unlimited personal library'], visible: true },
     { id: 'premium', name: 'Premium', blurb: 'For everything.', features: ['All books'], visible: true },
   ],
-  subs: [{ id: 's1', user_name: 'Other Person', plan: 'premium', status: 'active', current_period_end: '2027-01-01T00:00:00Z', cancel_at_period_end: false }],
+  subs: [
+    { id: 's1', user_id: 'u-other', user_name: 'Other Person', plan: 'premium', status: 'active', current_period_end: '2027-01-01T00:00:00Z', cancel_at_period_end: false, manual_grant: false, stripe_managed: true },
+    { id: 's2', user_id: 'u-free', user_name: 'Free Fiona', plan: 'free', status: 'active', current_period_end: null, cancel_at_period_end: false, manual_grant: false, stripe_managed: false },
+  ],
+  amounts: { standard: 4.99, premium: null }, priceFail: null,
   notes: [{ id: 'n1', title: 'Your book was published', body: '"X" is now live.', read: false, created_at: '2026-02-04T00:00:00Z' }, { id: 'n2', title: 'Welcome', body: '', read: true, created_at: '2026-02-01T00:00:00Z' }],
   fail403: false,
 });
@@ -76,8 +80,19 @@ async function setup(browser, { role = 'admin', width = 1200, height = 850 } = {
     if (p.startsWith('/users/') && m === 'PATCH') { Object.assign(st.users.find((x) => x.id === id), body); return j(200, { ok: true }); }
     if (p === '/authors' && m === 'GET') return j(200, { items: st.authors, total: st.authors.length });
     if (p.startsWith('/authors/') && m === 'PATCH') { st.authors.find((x) => x.id === id).verified = body.verified; return j(200, { ok: true }); }
-    if (p === '/subscriptions') return j(200, { items: st.subs, total: st.subs.length });
-    if (p === '/plans' && m === 'GET') return j(200, { cards: st.plans, stored: st.planStored, prices: { free: 'Free', standard: '$4.99 / month', premium: null } });
+    if (p === '/subscriptions' && m === 'GET') { const q = (url.searchParams.get('q') || '').toLowerCase(); const items = st.subs.filter((x) => !q || x.user_name.toLowerCase().includes(q)); return j(200, { items, total: items.length }); }
+    if (p.startsWith('/subscriptions/') && m === 'PUT') {
+      const sub = st.subs.find((x) => x.user_id === id);
+      if (!sub) return j(404, { error: { code: 'not_found', message: 'User not found.' } });
+      if (sub.stripe_managed) return j(409, { error: { code: 'conflict', message: 'This person pays through Stripe.' } });
+      Object.assign(sub, { plan: body.plan, manual_grant: body.plan !== 'free', current_period_end: body.endsOn ? body.endsOn + 'T23:59:59Z' : null });
+      return j(200, { plan: body.plan });
+    }
+    if (/^\/plans\/[a-z]+\/price$/.test(p) && m === 'PUT') {
+      if (st.priceFail) return j(st.priceFail.status, { error: { code: 'x', message: st.priceFail.message } });
+      st.amounts[id] = body.amount; return j(200, { price: '$' + body.amount.toFixed(2) + ' / month', amount: body.amount });
+    }
+    if (p === '/plans' && m === 'GET') return j(200, { cards: st.plans, stored: st.planStored, prices: { free: 'Free', standard: st.amounts.standard != null ? '$' + st.amounts.standard.toFixed(2) + ' / month' : null, premium: st.amounts.premium != null ? '$' + st.amounts.premium.toFixed(2) + ' / month' : null }, amounts: st.amounts });
     if (p.startsWith('/plans/') && m === 'PUT') {
       if (st.planFail) return j(st.planFail.status, { error: { code: 'x', message: st.planFail.message } });
       const card = st.plans.find((x) => x.id === id);
@@ -194,7 +209,7 @@ const overflow = (page) => page.evaluate(() => document.documentElement.scrollWi
     await card('free').waitFor();
     await page.waitForTimeout(500); await page.screenshot({ path: path.join(DIR, 'admin-plans.png'), fullPage: true });
     check('subscriptions page opens on the Plans tab with all three plans', (await card('standard').count()) === 1 && (await card('premium').count()) === 1);
-    check('prices come from Stripe and are read-only text (no price input)', (await card('standard').getByText('$4.99 / month').count()) === 1 && (await card('premium').getByText('not set in Stripe').count()) === 1 && (await card('standard').getByLabel(/price/i).count()) === 0);
+    check('each paid plan shows its current price and a price box; Free has none', (await card('standard').getByText('now $4.99 / month').count()) === 1 && (await card('premium').getByText('not set yet').count()) === 1 && (await card('standard').getByLabel('New monthly price').count()) === 1 && (await card('free').getByLabel('New monthly price').count()) === 0);
     check('the Free plan cannot be hidden (no availability checkbox)', (await card('free').getByRole('checkbox').count()) === 0 && (await card('standard').getByRole('checkbox').count()) === 1);
     check('the current-plan list is no longer the first thing here', (await page.getByText('Other Person', { exact: true }).count()) === 0);
     check('Save is disabled until something changes', await card('standard').getByRole('button', { name: 'Save standard plan' }).isDisabled());
@@ -222,10 +237,34 @@ const overflow = (page) => page.evaluate(() => document.documentElement.scrollWi
     // plans table not created yet: a clear setup message
     st.planStored = false; await page.reload(); await card('free').waitFor();
     check('before 05_plans.sql is run, a setup message explains what to do', (await page.getByText(/Editing is not set up yet/).count()) === 1); st.planStored = true;
-    // Subscribers tab keeps the read-only list
+    // change a price
+    const sp = card('standard').getByLabel('New monthly price');
+    await sp.fill('abc'); await card('standard').getByRole('button', { name: 'Set standard price' }).click();
+    await card('standard').getByText(/between 1.00 and 999.00/).waitFor();
+    await sp.fill('4.999'); await card('standard').getByRole('button', { name: 'Set standard price' }).click(); await card('standard').getByText(/at most 2 decimals/).waitFor();
+    check('a bad price is rejected in the page and nothing is sent', st.calls.filter((c) => c.m === 'PUT' && /price$/.test(c.p)).length === 0);
+    await sp.fill('6.5'); await card('standard').getByRole('button', { name: 'Set standard price' }).click(); await card('standard').getByText(/New price \$6.50 \/ month saved/).waitFor();
+    const pput = st.calls.filter((c) => c.m === 'PUT' && c.p === '/plans/standard/price').at(-1);
+    check('setting a price sends the amount (admin token)', pput && pput.body.amount === 6.5 && pput.auth);
+    await card('standard').getByText('now $6.50 / month').waitFor(); check('the plan header shows the new price after reload', true);
+    st.priceFail = { status: 503, message: 'Stripe is not set up for test mode.' };
+    await card('premium').getByLabel('New monthly price').fill('9.99'); await card('premium').getByRole('button', { name: 'Set premium price' }).click();
+    await card('premium').getByText('Stripe is not set up for test mode.').waitFor(); check('a Stripe/server error on a price is shown on that plan', true); st.priceFail = null;
+    // Subscribers tab: manual plan changes
     await page.getByRole('tab', { name: 'Subscribers' }).click(); await page.getByText('Other Person', { exact: true }).waitFor();
     check('Subscribers tab shows the subscription list with the plan', (await page.getByText('premium', { exact: true }).count()) >= 1);
-    check('Subscribers tab is read-only (no buttons besides the tabs)', (await page.locator('main button').count()) === 2);
+    check('Subscribers tab: a Stripe-paid person has no change button, a free person has one', (await page.getByText(/Paid via Stripe/).count()) === 1 && (await page.getByRole('button', { name: 'Change plan for Free Fiona' }).count()) === 1 && (await page.getByRole('button', { name: /Change plan for Other Person/ }).count()) === 0);
+    // give Fiona Standard until a date
+    await page.getByRole('button', { name: 'Change plan for Free Fiona' }).click();
+    await page.getByLabel('Plan', { exact: true }).last().selectOption('standard');
+    await page.getByLabel('Ends on (optional)').fill('2027-03-31');
+    await page.getByRole('button', { name: 'Save plan' }).click(); await page.getByText('Plan changed. The person was notified.').waitFor();
+    const gput = st.calls.filter((c) => c.m === 'PUT' && c.p === '/subscriptions/u-free').at(-1);
+    check('changing a plan sends plan + end date for that user', gput && gput.body.plan === 'standard' && gput.body.endsOn === '2027-03-31' && gput.auth);
+    await page.getByText('Given by admin', { exact: true }).first().waitFor(); check('the list refreshes and shows the "Given by admin" badge', true);
+    // search by name
+    await page.getByLabel('Search by name').fill('other'); await page.getByRole('button', { name: 'Search' }).click(); await page.getByText('Free Fiona', { exact: true }).waitFor({ state: 'detached' });
+    check('searching by name narrows the list', (await page.getByText('Other Person', { exact: true }).count()) === 1);
 
     // server refuses → UI shows an error, not a crash
     st.fail403 = true; await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Users' }).click();

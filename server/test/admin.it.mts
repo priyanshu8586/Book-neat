@@ -42,6 +42,7 @@ function match(row: any, q: URLSearchParams) {
     if (op === 'eq' && String(row[k]) !== val) return false
     if (op === 'neq' && String(row[k]) === val) return false
     if (op === 'in' && !val.slice(1, -1).split(',').includes(String(row[k]))) return false
+    if (op === 'ilike' && !new RegExp('^' + val.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*') + '$', 'i').test(String(row[k] ?? ''))) return false
   }
   return true
 }
@@ -73,7 +74,16 @@ const sb = http.createServer((req, res) => {
 })
 await new Promise<void>((r) => sb.listen(54399, r))
 process.env.SUPABASE_URL = 'http://127.0.0.1:54399'; process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-test'; process.env.CLIENT_ORIGIN = 'http://localhost:5173'; process.env.NODE_ENV = 'test'
+process.env.STRIPE_SECRET_KEY = 'sk_test_dummy'; process.env.STRIPE_PRICE_STANDARD = 'price_std'
 const { createApp } = await import('../src/app.ts')
+const { getStripe } = await import('../src/services/stripe.ts')
+// No network: Stripe is replaced by a small fake that records what the admin routes send.
+const stripeSent: any = { prices: [], products: [] }
+const stripeCatalog: Record<string, any> = { price_std: { id: 'price_std', unit_amount: 499, currency: 'usd', product: 'prod_std', recurring: { interval: 'month' } } }
+const stripe = getStripe()
+;(stripe.prices as any).retrieve = async (id: string) => { if (!stripeCatalog[id]) throw new Error('no such price'); return stripeCatalog[id] }
+;(stripe.prices as any).create = async (p: any) => { stripeSent.prices.push(p); const id = `price_new${stripeSent.prices.length}`; stripeCatalog[id] = { id, unit_amount: p.unit_amount, currency: p.currency, product: p.product, recurring: p.recurring }; return stripeCatalog[id] }
+;(stripe.products as any).create = async (p: any) => { stripeSent.products.push(p); return { id: 'prod_new' } }
 const app = createApp(); const srv = await new Promise<http.Server>((r) => { const s = app.listen(0, () => r(s)) })
 const base = `http://127.0.0.1:${(srv.address() as any).port}/api/admin`
 const call = (path: string, o: { m?: string; t?: string; json?: unknown } = {}) =>
@@ -190,6 +200,104 @@ await ok('plans: a missing row is created on save', async () => {
   db.plan_settings = db.plan_settings.filter((x) => x.plan !== 'premium')
   assert.equal((await call('/plans/premium', { t: 'tadmin', m: 'PUT', json: { ...goodPlan, name: 'Premium' } })).status, 200)
   assert.equal(db.plan_settings.filter((x) => x.plan === 'premium').length, 1)
+})
+// ---- plan prices (a new Stripe price is created; test-mode keys only) ----
+await ok('prices: reader → 403, no token → 401', async () => {
+  assert.equal((await call('/plans/standard/price', { t: 'treader', m: 'PUT', json: { amount: 5 } })).status, 403)
+  assert.equal((await call('/plans/standard/price', { m: 'PUT', json: { amount: 5 } })).status, 401)
+})
+await ok('prices: admin sees the current price and amount', async () => {
+  const j: any = await (await call('/plans', { t: 'tadmin' })).json()
+  assert.equal(j.prices.standard, '$4.99 / month'); assert.equal(j.amounts.standard, 4.99); assert.equal(j.prices.premium, null); assert.equal(j.amounts.premium, null)
+})
+await ok('prices: changing Standard creates a NEW price on the same product, keeps currency and interval, and remembers it', async () => {
+  const r = await call('/plans/standard/price', { t: 'tadmin', m: 'PUT', json: { amount: 6.5 } }); assert.equal(r.status, 200)
+  const j: any = await r.json(); assert.equal(j.price, '$6.50 / month'); assert.equal(j.amount, 6.5)
+  const sent = stripeSent.prices.at(-1); assert.equal(sent.unit_amount, 650); assert.equal(sent.product, 'prod_std'); assert.equal(sent.currency, 'usd'); assert.equal(sent.recurring.interval, 'month'); assert.equal(sent.metadata.set_by, 'admin')
+  assert.deepEqual(db.plan_settings.find((x) => x.plan === 'standard').stripe_price_ids, ['price_new1'])
+  const after: any = await (await call('/plans', { t: 'tadmin' })).json(); assert.equal(after.amounts.standard, 6.5, 'the newest price is now the current one')
+})
+await ok('prices: a second change keeps the old ids, newest last', async () => {
+  assert.equal((await call('/plans/standard/price', { t: 'tadmin', m: 'PUT', json: { amount: 7.25 } })).status, 200)
+  assert.deepEqual(db.plan_settings.find((x) => x.plan === 'standard').stripe_price_ids, ['price_new1', 'price_new2'])
+})
+await ok('prices: the same price again → 409, nothing created', async () => {
+  const before = stripeSent.prices.length
+  assert.equal((await call('/plans/standard/price', { t: 'tadmin', m: 'PUT', json: { amount: 7.25 } })).status, 409)
+  assert.equal(stripeSent.prices.length, before)
+})
+await ok('prices: bad amounts are rejected (400) and nothing is sent to Stripe', async () => {
+  const before = stripeSent.prices.length
+  for (const amount of [0, 0.5, 1000, -3, 4.999, 'abc', null]) assert.equal((await call('/plans/standard/price', { t: 'tadmin', m: 'PUT', json: { amount } })).status, 400, String(amount))
+  assert.equal((await call('/plans/free/price', { t: 'tadmin', m: 'PUT', json: { amount: 5 } })).status, 400, 'the Free plan has no price')
+  assert.equal(stripeSent.prices.length, before)
+})
+await ok('prices: a plan with no Stripe price yet gets a product and a first price (USD, monthly)', async () => {
+  const r = await call('/plans/premium/price', { t: 'tadmin', m: 'PUT', json: { amount: 9.99 } }); assert.equal(r.status, 200)
+  assert.equal(stripeSent.products.at(-1).name, 'BookNest Premium'); const sent = stripeSent.prices.at(-1)
+  assert.equal(sent.product, 'prod_new'); assert.equal(sent.unit_amount, 999); assert.equal(sent.currency, 'usd'); assert.equal(sent.recurring.interval, 'month')
+  assert.equal(db.plan_settings.find((x) => x.plan === 'premium').stripe_price_ids.length, 1)
+})
+
+// ---- giving a plan by hand ----
+const PAYER = '77777777-7777-4777-8777-777777777777'
+db.profiles.push({ id: PAYER, role: 'reader', status: 'active', full_name: 'Paula Payer', created_at: '2026-01-05' })
+db.subscriptions.push(
+  { id: 'sr', user_id: R, plan: 'free', status: 'active', current_period_end: null, cancel_at_period_end: false, manual_grant: false, stripe_subscription_id: null, created_at: '2026-01-02' },
+  { id: 'sp', user_id: PAYER, plan: 'standard', status: 'active', current_period_end: '2030-01-01T00:00:00Z', cancel_at_period_end: false, manual_grant: false, stripe_subscription_id: 'sub_x', created_at: '2026-01-05' },
+)
+const subOf = (u: string) => db.subscriptions.find((x) => x.user_id === u)
+const future = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
+await ok('grant: reader → 403, no token → 401', async () => {
+  assert.equal((await call(`/subscriptions/${R}`, { t: 'treader', m: 'PUT', json: { plan: 'premium' } })).status, 403)
+  assert.equal((await call(`/subscriptions/${R}`, { m: 'PUT', json: { plan: 'premium' } })).status, 401)
+})
+await ok('grant: list shows who is paying through Stripe and who was given a plan, with no Stripe ids exposed', async () => {
+  const j: any = await (await call('/subscriptions', { t: 'tadmin' })).json()
+  const payer = j.items.find((x: any) => x.user_id === PAYER); const reader = j.items.find((x: any) => x.user_id === R)
+  assert.equal(payer.stripe_managed, true); assert.equal(reader.stripe_managed, false); assert.equal(reader.manual_grant, false)
+  assert.ok(!JSON.stringify(j).includes('sub_x') && !('stripe_subscription_id' in payer))
+})
+await ok('grant: admin gives Premium with an end date → saved, marked as manual, person is notified', async () => {
+  const end = future(30); const r = await call(`/subscriptions/${R}`, { t: 'tadmin', m: 'PUT', json: { plan: 'premium', endsOn: end } }); assert.equal(r.status, 200)
+  const s = subOf(R); assert.equal(s.plan, 'premium'); assert.equal(s.status, 'active'); assert.equal(s.manual_grant, true); assert.equal(s.current_period_end, `${end}T23:59:59.000Z`); assert.equal(s.cancel_at_period_end, false)
+  const note = db.notifications.at(-1); assert.equal(note.user_id, R); assert.match(note.body, new RegExp(`Premium plan until ${end}`))
+})
+await ok('grant: no end date means no expiry', async () => {
+  assert.equal((await call(`/subscriptions/${R}`, { t: 'tadmin', m: 'PUT', json: { plan: 'standard' } })).status, 200)
+  assert.equal(subOf(R).plan, 'standard'); assert.equal(subOf(R).current_period_end, null)
+})
+await ok('grant: back to Free clears the grant', async () => {
+  assert.equal((await call(`/subscriptions/${R}`, { t: 'tadmin', m: 'PUT', json: { plan: 'free' } })).status, 200)
+  assert.equal(subOf(R).plan, 'free'); assert.equal(subOf(R).manual_grant, false); assert.equal(subOf(R).current_period_end, null)
+})
+await ok('grant: someone Stripe is billing cannot be changed by hand (409) and nothing changes', async () => {
+  const before = JSON.stringify(subOf(PAYER)); const notes = db.notifications.length
+  for (const plan of ['free', 'premium']) assert.equal((await call(`/subscriptions/${PAYER}`, { t: 'tadmin', m: 'PUT', json: { plan } })).status, 409)
+  assert.equal(JSON.stringify(subOf(PAYER)), before); assert.equal(db.notifications.length, notes)
+})
+await ok('grant: validation (400) and unknown user (404); nothing changes', async () => {
+  const before = JSON.stringify(db.subscriptions)
+  for (const json of [{ plan: 'gold' }, {}, { plan: 'premium', endsOn: 'tomorrow' }, { plan: 'premium', endsOn: future(-2) }, { plan: 'premium', endsOn: '2026-02-30' }, { plan: 'premium', endsOn: future(365 * 6) }, { plan: 'free', endsOn: future(10) }])
+    assert.equal((await call(`/subscriptions/${R}`, { t: 'tadmin', m: 'PUT', json })).status, 400, JSON.stringify(json))
+  assert.equal((await call(`/subscriptions/not-a-uuid`, { t: 'tadmin', m: 'PUT', json: { plan: 'premium' } })).status, 400)
+  assert.equal((await call(`/subscriptions/99999999-9999-4999-8999-999999999999`, { t: 'tadmin', m: 'PUT', json: { plan: 'premium' } })).status, 404)
+  assert.equal(JSON.stringify(db.subscriptions), before)
+})
+await ok('grant: a person with no subscription row gets one', async () => {
+  db.subscriptions = db.subscriptions.filter((x) => x.user_id !== R)
+  assert.equal((await call(`/subscriptions/${R}`, { t: 'tadmin', m: 'PUT', json: { plan: 'standard' } })).status, 200)
+  assert.equal(db.subscriptions.filter((x) => x.user_id === R).length, 1); assert.equal(subOf(R).plan, 'standard')
+})
+await ok('grant: the list can be searched by name', async () => {
+  const j: any = await (await call('/subscriptions?q=paula', { t: 'tadmin' })).json(); assert.deepEqual(j.items.map((x: any) => x.user_name), ['Paula Payer'])
+  const none: any = await (await call('/subscriptions?q=nobodyhere', { t: 'tadmin' })).json(); assert.equal(none.total, 0)
+})
+await ok('grant: an admin-given plan really unlocks premium reading, and an expired one does not', async () => {
+  const { activePlan } = await import('../src/services/entitlements.ts')
+  assert.equal(await activePlan(R), 'standard')
+  subOf(R).current_period_end = new Date(Date.now() - 1000).toISOString(); assert.equal(await activePlan(R), 'free')
+  subOf(R).current_period_end = null; subOf(R).status = 'canceled'; assert.equal(await activePlan(R), 'free')
 })
 await ok('error bodies never leak internals', async () => { const r = await call('/nope', { t: 'tadmin' }); assert.equal(r.status, 404); assert.ok(!(await r.text()).includes('mock:')) })
 

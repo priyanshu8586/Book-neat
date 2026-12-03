@@ -21,7 +21,7 @@ Open **SQL Editor, New query**, paste the contents of each file, and run it. Run
 2. `supabase/02_policies.sql`: guard triggers, helper functions, Row Level Security policies, search functions.
 3. `supabase/03_storage.sql`: the three buckets (`covers` public, `avatars` public, `book-files` **private**) and their rules. Book files and covers can only be written by the API server, never directly by browsers.
 4. `supabase/04_seed.sql`: sample categories (optional, safe to skip).
-5. `supabase/05_plans.sql`: the editable plan cards (Free, Standard, Premium) used by the admin **Subscriptions** page and the public Plans page. Safe to run more than once. If your project already ran 01 to 04, run only this file. Until it is run, the Plans page shows built-in text and the admin cannot save changes (the page tells you so).
+5. `supabase/05_plans.sql`: the editable plan cards (Free, Standard, Premium) used by the admin **Subscriptions** page and the public Plans page. It also stores changed prices and manual plan grants. Safe to run more than once, and run it again after updates to this project. If your project already ran 01 to 04, run only this file. Until it is run, the Plans page shows built-in text and the admin cannot save changes (the page tells you so).
 
 If a file fails halfway, fix the error and run only that file again after dropping what it created, or reset the project's `public` schema and start over. Do not skip `02` or `03`: without them the data is not protected.
 
