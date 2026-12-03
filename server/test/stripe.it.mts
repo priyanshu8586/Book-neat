@@ -10,6 +10,7 @@ const db: Record<string, any[]> = {
   profiles: [{ id: U, role: 'reader', status: 'active' }, { id: U2, role: 'reader', status: 'active' }],
   subscriptions: [{ id: 'sub-row-2', user_id: U2, plan: 'standard', status: 'active', stripe_customer_id: 'cus_2', stripe_subscription_id: 'sub_2' }],
   payments: [],
+  plan_settings: [],
 }
 const conflictKey: Record<string, string> = { subscriptions: 'user_id', payments: 'stripe_invoice_id' }
 function match(row: any, q: URLSearchParams) {
@@ -69,6 +70,13 @@ let n = 0; const ok = (name: string, fn: () => Promise<void>) => fn().then(() =>
 const subOf = (u: string) => db.subscriptions.find((s) => s.user_id === u)
 
 await ok('plans: real prices shown, both available', async () => { const j: any = await (await fetch(base + '/billing/plans')).json(); assert.equal(j.prices.standard, '$4.99 / month'); assert.equal(j.prices.premium, '$9.99 / month'); assert.equal(j.testMode, true) })
+await ok('plans: default cards are returned when nothing is stored, all visible', async () => { const j: any = await (await fetch(base + '/billing/plans')).json(); assert.deepEqual(j.cards.map((c: any) => c.id), ['free', 'standard', 'premium']); assert.ok(j.cards.every((c: any) => c.visible)); assert.equal(j.cards[0].name, 'Free') })
+await ok('plans: a hidden plan is not available and checkout refuses it (503)', async () => {
+  db.plan_settings.push({ plan: 'premium', name: 'Premium', blurb: '', features: ['x y z'], is_visible: false })
+  const j: any = await (await fetch(base + '/billing/plans')).json(); assert.equal(j.available.premium, false); assert.equal(j.available.standard, true); assert.equal(j.cards.find((c: any) => c.id === 'premium').visible, false)
+  const r = await post('/billing/checkout', { t: 'tu', json: { plan: 'premium' } }); assert.equal(r.status, 503)
+  db.plan_settings.length = 0
+})
 await ok('checkout requires login (401)', async () => assert.equal((await post('/billing/checkout', { json: { plan: 'standard' } })).status, 401))
 await ok('checkout rejects unknown plan / client-chosen price (400)', async () => { assert.equal((await post('/billing/checkout', { t: 'tu', json: { plan: 'enterprise' } })).status, 400); assert.equal((await post('/billing/checkout', { t: 'tu', json: { plan: 'standard', price: 'price_free' } })).status, 200) /* extra field ignored */ ; assert.equal(sent.sessions.at(-1).line_items[0].price, 'price_std') })
 await ok('checkout: creates customer, saves id, sends our price + user metadata + return urls', async () => {

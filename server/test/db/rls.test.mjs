@@ -56,7 +56,7 @@ await run(`
   alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
   alter default privileges in schema public grant execute on functions to anon, authenticated, service_role; -- Supabase does this too
 `)
-for (const f of ['01_schema.sql', '02_policies.sql', '03_storage.sql', '04_seed.sql']) await run(fs.readFileSync(path.join(SQL, f), 'utf8'))
+for (const f of ['01_schema.sql', '02_policies.sql', '03_storage.sql', '04_seed.sql', '05_plans.sql']) await run(fs.readFileSync(path.join(SQL, f), 'utf8'))
 
 // ---- fixtures (made as superuser, like the server's service role) ------------------------------
 for (const [uid, name] of [[ADMIN, 'Ada Admin'], [SUSP, 'Sam Suspended'], [READER, 'Rita Reader'], [AUTHOR, 'Arun Author'], [AUTHOR2, 'Asha Author'], [PAID, 'Paul Paid']])
@@ -243,6 +243,32 @@ await t('storage: book-files readable by owner and admin only; covers and avatar
   await as(ADMIN, async (q) => assert.equal((await q(`select 1 from storage.objects where bucket_id='book-files'`)).rowCount, 1))
   await as(AUTHOR2, async (q) => assert.equal((await q(`delete from storage.objects where bucket_id='book-files'`)).rowCount, 0))
   await as(AUTHOR, async (q) => assert.equal((await q(`delete from storage.objects where bucket_id='book-files'`)).rowCount, 1))
+})
+
+// ---- plan cards (05_plans.sql) ------------------------------------------------------------------------
+await t('plan cards: three seeded rows, and running 05_plans.sql again changes nothing', async () => {
+  const before = (await run(`select plan, name, features from public.plan_settings order by plan`)).rows
+  assert.deepEqual(before.map((r) => r.plan), ['free', 'premium', 'standard'])
+  await run(fs.readFileSync(path.join(SQL, '05_plans.sql'), 'utf8'))
+  assert.deepEqual((await run(`select plan, name, features from public.plan_settings order by plan`)).rows, before)
+})
+await t('plan cards: anyone can read them, nobody can write from the browser (admins included)', async () => {
+  for (const who of ['anon', READER, AUTHOR, ADMIN]) await as(who, async (q) => assert.equal((await q(`select plan from public.plan_settings`)).rowCount, 3))
+  for (const who of ['anon', READER, ADMIN]) {
+    await as(who, async (q) => denied(q(`update public.plan_settings set name='Hacked' where plan='standard'`)))
+    await as(who, async (q) => denied(q(`insert into public.plan_settings (plan, name) values ('standard','dup')`)))
+    await as(who, async (q) => denied(q(`delete from public.plan_settings`)))
+  }
+})
+await t('plan cards: the server (service role) can edit them', async () => {
+  await as('service', async (q) => { await q(`update public.plan_settings set name='Standard Plus', features=array['One','Two','Three'], is_visible=false where plan='standard'`); const r = (await q(`select name, is_visible, cardinality(features) as n from public.plan_settings where plan='standard'`)).rows[0]; assert.deepEqual(r, { name: 'Standard Plus', is_visible: false, n: 3 }) })
+})
+await t('plan cards: the database refuses a hidden Free plan, bad plan ids and oversized text', async () => {
+  await as('service', async (q) => denied(q(`update public.plan_settings set is_visible=false where plan='free'`), '23514'))
+  await as('service', async (q) => denied(q(`insert into public.plan_settings (plan, name) values ('gold','Gold')`), '23514'))
+  await as('service', async (q) => denied(q(`update public.plan_settings set name='x' where plan='free'`), '23514'))
+  await as('service', async (q) => denied(q(`update public.plan_settings set blurb=$1 where plan='free'`, ['y'.repeat(121)]), '23514'))
+  await as('service', async (q) => denied(q(`update public.plan_settings set features=$1 where plan='free'`, [Array.from({ length: 9 }, (_, i) => `f${i}`)]), '23514'))
 })
 
 console.log(`\n${passed} passed`)

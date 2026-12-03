@@ -5,6 +5,7 @@ import { badRequest, conflict, HttpError } from '../lib/errors.js'
 import { requireAuth } from '../middleware/auth.js'
 import { rateLimit } from 'express-rate-limit'
 import { supabaseAdmin } from '../services/supabase.js'
+import { loadCards } from '../services/plans.js'
 import { getStripe, priceIdFor, stripeConfigured, type PaidPlan } from '../services/stripe.js'
 
 export const billingRouter = Router()
@@ -21,7 +22,7 @@ const returnBase = () => env.CLIENT_ORIGIN.split(',')[0].trim().replace(/\/$/, '
 
 // ---- Plans (public): which plans can actually be bought, with the real price from Stripe ----------
 const priceCache = new Map<string, { at: number; label: string | null }>()
-async function priceLabel(plan: PaidPlan): Promise<string | null> {
+export async function priceLabel(plan: PaidPlan): Promise<string | null> {
   const id = priceIdFor(plan)
   if (!id || !stripeConfigured()) return null
   const hit = priceCache.get(id)
@@ -40,11 +41,14 @@ async function priceLabel(plan: PaidPlan): Promise<string | null> {
 }
 
 billingRouter.get('/plans', async (_req, res) => {
-  const [standard, premium] = await Promise.all([priceLabel('standard'), priceLabel('premium')])
+  const [standard, premium, { cards }] = await Promise.all([priceLabel('standard'), priceLabel('premium'), loadCards()])
+  const visible = (id: PaidPlan) => cards.find((c) => c.id === id)?.visible !== false
   res.json({
     testMode: true,
-    available: { standard: Boolean(standard), premium: Boolean(premium) },
+    // A plan can be bought only when Stripe has a price for it AND the admin has not hidden it.
+    available: { standard: Boolean(standard) && visible('standard'), premium: Boolean(premium) && visible('premium') },
     prices: { standard, premium },
+    cards,
   })
 })
 
@@ -57,6 +61,10 @@ billingRouter.post('/checkout', requireAuth, billingLimiter, async (req, res) =>
   const stripe = getStripe()
   const price = priceIdFor(plan)
   if (!price) throw new HttpError(503, 'This plan is not available yet.', 'payments_unavailable')
+  const { cards } = await loadCards()
+  if (cards.find((c) => c.id === plan)?.visible === false) {
+    throw new HttpError(503, 'This plan is not available right now.', 'payments_unavailable')
+  }
 
   const { data: rows, error } = await supabaseAdmin
     .from('subscriptions')

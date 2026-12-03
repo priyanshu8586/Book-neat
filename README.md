@@ -24,7 +24,7 @@ A full-stack online e-book library: readers browse, search and read PDF and EPUB
 booknest/
   client/      React website            (deploy to Vercel)
   server/      Express API              (deploy to Render)
-  supabase/    SQL: 01_schema, 02_policies, 03_storage, 04_seed
+  supabase/    SQL: 01_schema, 02_policies, 03_storage, 04_seed, 05_plans
   e2e/         Browser tests (Playwright)
   docs/        Setup, deployment and testing guides
   ARCHITECTURE.md        How the pieces fit together
@@ -65,7 +65,7 @@ Never put the Supabase **service role** key, the Stripe secret key or the webhoo
 |---|---|---|
 | API integration (file checks, admin, Stripe) | `cd server && npm test` | Node only |
 | Database rules on a real PostgreSQL | `cd server && npm run test:db` | PostgreSQL 16 server binaries |
-| Browser tests (138 checks) | `cd e2e && npm install && npm test` | Python 3, Chromium |
+| Browser tests (176 checks) | `cd e2e && npm install && npm test` | Python 3, Chromium |
 | Website type check, lint, build | `cd client && npx tsc -b && npm run lint && npm run build` | Node only |
 
 What these tests do **not** cover (real Supabase, real Stripe, screen readers) is listed as a manual checklist in [docs/TESTING.md](docs/TESTING.md). Read [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for the honest state of everything.

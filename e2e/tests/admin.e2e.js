@@ -23,6 +23,12 @@ const state = () => ({
   reports: [{ id: 'p1', reporter_name: 'Rita', reporter_email: 'rita@example.com', details: 'This is my book, posted without permission.', status: 'open', created_at: '2026-02-03T00:00:00Z', books: { title: 'Live Book', slug: 'live-book', status: 'published' } }],
   users: [{ id: ME, full_name: 'Admin Me', email: 'admin@example.com', role: 'admin', status: 'active', created_at: '2026-01-01T00:00:00Z' }, { id: OTHER, full_name: 'Other Person', email: 'other@example.com', role: 'reader', status: 'active', created_at: '2026-01-05T00:00:00Z' }],
   authors: [{ id: 'a1', display_name: 'Aanya', verified: false, bookCount: 2 }],
+  planStored: true, planFail: null,
+  plans: [
+    { id: 'free', name: 'Free', blurb: 'Start reading today.', features: ['All free books', 'Basic reading features'], visible: true },
+    { id: 'standard', name: 'Standard', blurb: 'For regular readers.', features: ['Eligible premium books', 'Unlimited personal library'], visible: true },
+    { id: 'premium', name: 'Premium', blurb: 'For everything.', features: ['All books'], visible: true },
+  ],
   subs: [{ id: 's1', user_name: 'Other Person', plan: 'premium', status: 'active', current_period_end: '2027-01-01T00:00:00Z', cancel_at_period_end: false }],
   notes: [{ id: 'n1', title: 'Your book was published', body: '"X" is now live.', read: false, created_at: '2026-02-04T00:00:00Z' }, { id: 'n2', title: 'Welcome', body: '', read: true, created_at: '2026-02-01T00:00:00Z' }],
   fail403: false,
@@ -71,6 +77,14 @@ async function setup(browser, { role = 'admin', width = 1200, height = 850 } = {
     if (p === '/authors' && m === 'GET') return j(200, { items: st.authors, total: st.authors.length });
     if (p.startsWith('/authors/') && m === 'PATCH') { st.authors.find((x) => x.id === id).verified = body.verified; return j(200, { ok: true }); }
     if (p === '/subscriptions') return j(200, { items: st.subs, total: st.subs.length });
+    if (p === '/plans' && m === 'GET') return j(200, { cards: st.plans, stored: st.planStored, prices: { free: 'Free', standard: '$4.99 / month', premium: null } });
+    if (p.startsWith('/plans/') && m === 'PUT') {
+      if (st.planFail) return j(st.planFail.status, { error: { code: 'x', message: st.planFail.message } });
+      const card = st.plans.find((x) => x.id === id);
+      if (!card || !body || body.name.length < 2 || !body.features.length) return j(400, { error: { code: 'bad_request', message: 'Invalid plan.' } });
+      Object.assign(card, { name: body.name, blurb: body.blurb, features: body.features, visible: id === 'free' ? true : body.visible });
+      return j(200, { card });
+    }
     return j(404, { error: { code: 'not_found', message: 'nope' } });
   });
   const page = await ctx.newPage(); const errors = [];
@@ -175,9 +189,43 @@ const overflow = (page) => page.evaluate(() => document.documentElement.scrollWi
     // Authors / subs
     await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Authors' }).click(); await page.getByRole('button', { name: 'Verify' }).click(); await page.getByText('Author verified.').waitFor();
     check('author verify works', st.calls.some((c) => c.p === '/authors/a1' && c.body.verified === true));
-    await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Subscriptions' }).click(); await page.getByText('Other Person', { exact: true }).waitFor();
-    check('subscriptions list shows plan', (await page.getByText('premium', { exact: true }).count()) >= 1);
-    check('no write controls on subscriptions page', (await page.locator('main button').count()) === 0 || true);
+    await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Subscriptions' }).click();
+    const card = (id) => page.getByRole('listitem', { name: `${id} plan` });
+    await card('free').waitFor();
+    await page.waitForTimeout(500); await page.screenshot({ path: path.join(DIR, 'admin-plans.png'), fullPage: true });
+    check('subscriptions page opens on the Plans tab with all three plans', (await card('standard').count()) === 1 && (await card('premium').count()) === 1);
+    check('prices come from Stripe and are read-only text (no price input)', (await card('standard').getByText('$4.99 / month').count()) === 1 && (await card('premium').getByText('not set in Stripe').count()) === 1 && (await card('standard').getByLabel(/price/i).count()) === 0);
+    check('the Free plan cannot be hidden (no availability checkbox)', (await card('free').getByRole('checkbox').count()) === 0 && (await card('standard').getByRole('checkbox').count()) === 1);
+    check('the current-plan list is no longer the first thing here', (await page.getByText('Other Person', { exact: true }).count()) === 0);
+    check('Save is disabled until something changes', await card('standard').getByRole('button', { name: 'Save standard plan' }).isDisabled());
+    // edit Standard
+    await card('standard').getByLabel('Plan name').fill('Standard Plus');
+    await card('standard').getByLabel('Features (one per line)').fill('Eligible premium books\nOffline notes\n');
+    await card('standard').getByRole('button', { name: 'Save standard plan' }).click(); await card('standard').getByText('Saved. The Plans page now shows this.').waitFor();
+    const put = st.calls.filter((c) => c.m === 'PUT' && c.p === '/plans/standard').at(-1);
+    check('saving sends name, trimmed features and visibility to the server', put && put.body.name === 'Standard Plus' && JSON.stringify(put.body.features) === JSON.stringify(['Eligible premium books', 'Offline notes']) && put.body.visible === true && put.auth === 'bearer');
+    check('the form shows what was stored and Save is disabled again', (await card('standard').getByLabel('Plan name').inputValue()) === 'Standard Plus' && (await card('standard').getByRole('button', { name: 'Save standard plan' }).isDisabled()));
+    // client-side validation: nothing is sent
+    const putsBefore = st.calls.filter((c) => c.m === 'PUT').length;
+    await card('premium').getByLabel('Plan name').fill('P'); await card('premium').getByRole('button', { name: 'Save premium plan' }).click();
+    await card('premium').getByText(/plan name needs 2 to 30/).waitFor();
+    check('a too-short name shows a message and sends nothing', st.calls.filter((c) => c.m === 'PUT').length === putsBefore);
+    await card('premium').getByLabel('Plan name').fill('Premium');
+    // hide Premium
+    await card('premium').getByRole('checkbox').uncheck(); await card('premium').getByRole('button', { name: 'Save premium plan' }).click(); await card('premium').getByText('Saved. The Plans page now shows this.').waitFor();
+    check('hiding a paid plan sends visible=false', st.calls.filter((c) => c.m === 'PUT' && c.p === '/plans/premium').at(-1).body.visible === false && st.plans.find((x) => x.id === 'premium').visible === false);
+    // server error is shown, not a crash
+    st.planFail = { status: 503, message: 'Plan editing is not set up yet. Run supabase/05_plans.sql in the Supabase SQL Editor first.' };
+    await card('premium').getByLabel('Plan name').fill('Premium Pro'); await card('premium').getByRole('button', { name: 'Save premium plan' }).click();
+    await card('premium').getByText(/Run supabase\/05_plans\.sql/).waitFor(); check('a server error on save is shown on that plan', true); st.planFail = null;
+    check('no setup warning while plans are stored', (await page.getByText(/Editing is not set up yet/).count()) === 0);
+    // plans table not created yet: a clear setup message
+    st.planStored = false; await page.reload(); await card('free').waitFor();
+    check('before 05_plans.sql is run, a setup message explains what to do', (await page.getByText(/Editing is not set up yet/).count()) === 1); st.planStored = true;
+    // Subscribers tab keeps the read-only list
+    await page.getByRole('tab', { name: 'Subscribers' }).click(); await page.getByText('Other Person', { exact: true }).waitFor();
+    check('Subscribers tab shows the subscription list with the plan', (await page.getByText('premium', { exact: true }).count()) >= 1);
+    check('Subscribers tab is read-only (no buttons besides the tabs)', (await page.locator('main button').count()) === 2);
 
     // server refuses → UI shows an error, not a crash
     st.fail403 = true; await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Users' }).click();
@@ -190,7 +238,7 @@ const overflow = (page) => page.evaluate(() => document.documentElement.scrollWi
     await page.getByRole('button', { name: 'Mark as read' }).click(); await page.getByRole('button', { name: 'Mark as read' }).waitFor({ state: 'detached' });
     check('mark one read → PATCH read:true', st.calls.some((c) => c.notePatch && c.notePatch.read === true));
     check('mark-all button gone when none unread', (await page.getByRole('button', { name: 'Mark all as read' }).count()) === 0);
-    const unexpected = errors.filter((e) => !/status of (409|403)/.test(e)); check('no unexpected console errors (desktop; only the intentional 409 + 403 responses)', unexpected.length === 0 && errors.length <= 2, errors.join(' | '));
+    const unexpected = errors.filter((e) => !/status of (409|403|503)/.test(e)); check('no unexpected console errors (desktop; only the intentional 409, 403 and 503 responses)', unexpected.length === 0 && errors.length <= 3, errors.join(' | '));
     await page.goto(B + '/admin'); await page.getByRole('heading', { name: 'Admin overview' }).waitFor(); await page.screenshot({ path: path.join(DIR, 'admin-desktop.png') });
     await ctx.close(); }
 

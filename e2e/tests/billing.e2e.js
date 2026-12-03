@@ -9,7 +9,7 @@ const SESSION = { access_token: `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ su
 function serve(port) { const root = path.join(DIR, 'dist'); const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
   return new Promise((r) => { const s = http.createServer((req, res) => { let f = path.join(root, decodeURIComponent(req.url.split('?')[0])); if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(root, 'index.html'); res.writeHead(200, { ...CSPH, 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res); }).listen(port, () => r(s)); }); }
 
-async function setup(browser, { signedIn = true, sub = null, subSeq = null, available = { standard: true, premium: true }, apiFail = null, width = 1100 } = {}) {
+async function setup(browser, { signedIn = true, sub = null, subSeq = null, available = { standard: true, premium: true }, apiFail = null, cards = undefined, width = 1100 } = {}) {
   const st = { calls: [], subFetches: 0 }; const ctx = await browser.newContext({ viewport: { width, height: 850 } });
   if (signedIn) await ctx.addInitScript((s) => { try { localStorage.setItem('sb-supabase-auth-token', JSON.stringify(s)); } catch {} }, SESSION);
   await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
@@ -28,7 +28,7 @@ async function setup(browser, { signedIn = true, sub = null, subSeq = null, avai
     const j = (s, b) => route.fulfill({ status: s, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(b) });
     const p = url.pathname.replace('/api', ''); const body = req.postData() ? JSON.parse(req.postData()) : undefined;
     st.calls.push({ m: req.method(), p, body, auth: /^Bearer /.test(req.headers()['authorization'] || '') });
-    if (p === '/billing/plans') return j(200, { testMode: true, available, prices: { standard: available.standard ? '$4.99 / month' : null, premium: available.premium ? '$9.99 / month' : null } });
+    if (p === '/billing/plans') return j(200, { testMode: true, available, prices: { standard: available.standard ? '$4.99 / month' : null, premium: available.premium ? '$9.99 / month' : null }, ...(cards ? { cards } : {}) });
     if (apiFail && p.startsWith('/billing/') && p !== '/billing/plans') return j(apiFail.status, { error: { code: 'x', message: apiFail.message } });
     if (p === '/billing/checkout') return j(200, { url: 'http://checkout.test/session' });
     if (p === '/billing/portal') return j(200, { url: 'http://portal.test/portal' });
@@ -101,6 +101,29 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth > 
     check('375px: no sideways scrolling on /plans, /account and /subscription', bad.length === 0, bad.join()); await page.goto(B + '/plans'); await page.getByRole('button', { name: 'Subscribe to Standard' }).waitFor(); await page.screenshot({ path: path.join(DIR, 'plans-mobile.png') });
     check('no console errors (mobile)', errors.length === 0, errors.join('|')); await ctx.close(); }
   { const { ctx, page } = await setup(browser, { sub: null }); await page.goto(B + '/plans'); await page.getByRole('button', { name: 'Subscribe to Standard' }).waitFor(); await page.screenshot({ path: path.join(DIR, 'plans-desktop.png') }); await ctx.close(); }
+
+  // Plan cards written by the admin
+  { const cards = [
+      { id: 'free', name: 'Free', blurb: 'Start reading today.', features: ['All free books'], visible: true },
+      { id: 'standard', name: 'Standard Plus', blurb: 'Custom line from admin.', features: ['Eligible premium books', 'Offline notes'], visible: true },
+      { id: 'premium', name: 'Premium', blurb: '', features: ['All books'], visible: false },
+    ];
+    const { ctx, page } = await setup(browser, { signedIn: false, cards }); await page.goto(B + '/plans'); await page.getByRole('heading', { name: 'Standard Plus' }).waitFor();
+    check('admin-edited name, line and features are shown on the Plans page', (await page.getByText('Custom line from admin.').count()) === 1 && (await page.getByText('Offline notes').count()) === 1);
+    check('a plan the admin hid is not shown (2 cards left)', (await page.getByRole('heading', { name: 'Premium', exact: true }).count()) === 0 && (await page.locator('main ul > li').filter({ has: page.locator('h2') }).count()) === 2);
+    check('prices still come from Stripe', (await page.getByText('$4.99 / month').count()) === 1);
+    await ctx.close(); }
+  { const cards = [
+      { id: 'free', name: 'Free', blurb: '', features: ['All free books'], visible: true },
+      { id: 'standard', name: 'Standard', blurb: '', features: ['Eligible premium books'], visible: true },
+      { id: 'premium', name: 'Premium', blurb: '', features: ['All books'], visible: false },
+    ];
+    const { ctx, page } = await setup(browser, { cards, sub: { plan: 'premium', status: 'active', current_period_end: future, cancel_at_period_end: false, stripe_customer_id: 'cus_1' } });
+    await page.goto(B + '/plans'); await page.getByText('Your current plan').waitFor();
+    check('someone already on a hidden plan still sees it, marked as their plan', (await page.getByRole('heading', { name: 'Premium', exact: true }).count()) === 1);
+    const href = await page.getByRole('link', { name: 'Change in Manage billing' }).first().getAttribute('href');
+    check('"Change in Manage billing" opens the Subscription page', href === '/subscription', String(href));
+    await ctx.close(); }
 
   await browser.close(); server.close(); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();

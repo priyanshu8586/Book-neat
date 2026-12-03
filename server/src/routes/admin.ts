@@ -1,8 +1,11 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js'
+import { badRequest, conflict, forbidden, HttpError, notFound } from '../lib/errors.js'
 import { slugify } from '../lib/slug.js'
+import { PLAN_IDS, type PlanId } from '../lib/planDefaults.js'
 import { requireAuth, requireRole } from '../middleware/auth.js'
+import { priceLabel } from './billing.js'
+import { isMissingTable, loadCards } from '../services/plans.js'
 import { supabaseAdmin } from '../services/supabase.js'
 
 /**
@@ -425,6 +428,43 @@ adminRouter.get('/subscriptions', async (req, res) => {
     items: (data ?? []).map((s) => ({ ...s, user_name: profs?.find((p) => p.id === s.user_id)?.full_name ?? '' })),
     total: total ?? 0,
   })
+})
+
+// ---- Plan cards: the admin edits the words on the Plans page and whether a paid plan can be bought --------
+// Prices come from Stripe and the real limits are enforced in code, so neither is editable here.
+adminRouter.get('/plans', async (_req, res) => {
+  const [{ cards, stored }, standard, premium] = await Promise.all([loadCards(), priceLabel('standard'), priceLabel('premium')])
+  res.json({ cards, stored, prices: { free: 'Free', standard, premium } })
+})
+
+const planSchema = z.object({
+  name: z.string().trim().min(2, 'The plan name needs at least 2 characters.').max(30, 'The plan name can be at most 30 characters.'),
+  blurb: z.string().trim().max(120, 'The short line can be at most 120 characters.'),
+  features: z
+    .array(z.string().trim().min(3, 'Each feature needs at least 3 characters.').max(90, 'Each feature can be at most 90 characters.'))
+    .min(1, 'Add at least one feature.')
+    .max(8, 'At most 8 features.'),
+  visible: z.boolean(),
+})
+
+adminRouter.put('/plans/:plan', async (req, res) => {
+  const { plan } = z.object({ plan: z.enum(PLAN_IDS as [PlanId, ...PlanId[]]) }).parse(req.params)
+  const body = planSchema.parse(req.body)
+  if (plan === 'free' && !body.visible) throw badRequest('The Free plan cannot be hidden.')
+  const row = { name: body.name, blurb: body.blurb, features: body.features, is_visible: body.visible, updated_at: new Date().toISOString() }
+
+  // Update first (the SQL seeds all three rows); insert only if the row is missing.
+  const { data: updated, error } = await supabaseAdmin.from('plan_settings').update(row).eq('plan', plan).select('plan')
+  if (error) {
+    if (isMissingTable(error)) throw new HttpError(503, 'Plan editing is not set up yet. Run supabase/05_plans.sql in the Supabase SQL Editor first.', 'plans_not_set_up')
+    throw error
+  }
+  if (!updated || updated.length === 0) {
+    const { error: insErr } = await supabaseAdmin.from('plan_settings').insert({ plan, ...row })
+    if (insErr) throw insErr
+  }
+  const { cards } = await loadCards()
+  res.json({ card: cards.find((c) => c.id === plan) })
 })
 
 adminRouter.get('/payments', async (req, res) => {

@@ -61,3 +61,7 @@ Run the "First deployment" part of [TESTING.md](TESTING.md). In short: sign up, 
 - **Backups:** Supabase free has no automatic restore; export your data regularly before real users arrive.
 - **Secrets rotation:** if a secret ever leaks (a screenshot, a commit), rotate it at once in Supabase or Stripe and update Render.
 - **Updating:** push to GitHub; Render and Vercel redeploy by themselves. SQL changes are run by hand in the Supabase SQL Editor; keep them in `supabase/` so the repository stays the source of truth.
+
+## Option: host the website on Render too
+
+`render.yaml` also defines `booknest-web`, a static site built from `client/` (build `npm install && npm run build`, publish `dist`). Its `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (the **publishable** key, public by design) and `VITE_API_URL` are written in the file. Never put the secret / service-role key there. After the site is live, set `CLIENT_ORIGIN` on `booknest-api` to the site's address (no trailing slash) and add that address, plus `/login` and `/reset-password`, in Supabase, Authentication, URL Configuration. Run `supabase/05_plans.sql` once to enable plan editing in the admin.

@@ -1,3 +1,4 @@
+import type { PlanCardData } from './billing'
 import { api } from './api'
 
 export interface Paged<T> {
@@ -14,7 +15,7 @@ const qs = (o: Record<string, string | number | undefined>) => {
 
 export const adminGet = <T>(path: string, params: Record<string, string | number | undefined> = {}) =>
   api<T>(`/admin${path}${qs(params)}`, { auth: true })
-export const adminSend = <T = unknown>(method: 'POST' | 'PATCH' | 'DELETE', path: string, json?: unknown) =>
+export const adminSend = <T = unknown>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, json?: unknown) =>
   api<T>(`/admin${path}`, { method, json, auth: true })
 
 export interface Stats {
@@ -78,6 +79,12 @@ export interface AdminAuthor {
   display_name: string
   verified: boolean
   bookCount: number
+}
+export interface AdminPlans {
+  cards: PlanCardData[]
+  /** False until the 05_plans.sql step has been run (cards then show the built-in defaults). */
+  stored: boolean
+  prices: { free: string; standard: string | null; premium: string | null }
 }
 export interface AdminSub {
   id: string

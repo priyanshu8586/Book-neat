@@ -3,10 +3,27 @@ import { supabase } from './supabase'
 
 export type PlanId = 'free' | 'standard' | 'premium'
 
+/** One plan card on the Plans page. The words come from the admin; the price comes from Stripe. */
+export interface PlanCardData {
+  id: PlanId
+  name: string
+  blurb: string
+  features: string[]
+  visible: boolean
+}
+
+/** Shown while loading, or when the API predates editable plans. The server holds the same defaults. */
+export const DEFAULT_PLAN_CARDS: PlanCardData[] = [
+  { id: 'free', name: 'Free', blurb: 'Start reading today.', features: ['All free books', 'Personal library of up to 20 books', 'Basic reading features'], visible: true },
+  { id: 'standard', name: 'Standard', blurb: 'For regular readers.', features: ['Eligible premium books', 'Unlimited personal library', 'Reading progress and bookmarks on every device'], visible: true },
+  { id: 'premium', name: 'Premium', blurb: 'For readers who want it all.', features: ['All eligible subscription books', 'Unlimited personal library', 'Reading progress and bookmarks on every device'], visible: true },
+]
+
 export interface PlansInfo {
   testMode: boolean
   available: { standard: boolean; premium: boolean }
   prices: { standard: string | null; premium: string | null }
+  cards?: PlanCardData[]
 }
 
 export interface MySubscription {

@@ -28,6 +28,11 @@ const db: Record<string, any[]> = {
   book_submissions: [{ id: 's1', book_id: B1, status: 'pending', rights_confirmed: true }, { id: 's2', book_id: B2, status: 'pending', rights_confirmed: true }],
   notifications: [], categories: [{ id: 'c1', name: 'Fiction', slug: 'fiction', description: null }], copyright_reports: [{ id: '55555555-5555-4555-8555-555555555555', book_id: B3, status: 'open' }],
   authors: [], subscriptions: [], payments: [],
+  plan_settings: [
+    { plan: 'free', name: 'Free', blurb: 'Start reading today.', features: ['All free books'], is_visible: true },
+    { plan: 'standard', name: 'Standard', blurb: 'For regular readers.', features: ['Eligible premium books'], is_visible: true },
+    { plan: 'premium', name: 'Premium', blurb: 'For everything.', features: ['All books'], is_visible: true },
+  ],
 }
 const log: string[] = []
 function match(row: any, q: URLSearchParams) {
@@ -142,6 +147,49 @@ await ok('delete book removes storage objects', async () => {
 await ok('create draft book gets unique slug', async () => {
   const r = await call('/books', { t: 'tadmin', m: 'POST', json: { title: 'Naya Kitab', authorId: AUTHOR } }); assert.equal(r.status, 201)
   const b = db.books.at(-1); assert.equal(b.status, 'draft'); assert.match(b.slug, /^naya-kitab-[a-z0-9]{6}$/)
+})
+// ---- plan cards (editable text + visibility; prices stay in Stripe) ----
+const goodPlan = { name: 'Standard Plus', blurb: 'More for regular readers.', features: ['Eligible premium books', 'Offline notes'], visible: true }
+await ok('plans: reader → 403 on read and edit', async () => {
+  assert.equal((await call('/plans', { t: 'treader' })).status, 403)
+  assert.equal((await call('/plans/standard', { t: 'treader', m: 'PUT', json: goodPlan })).status, 403)
+})
+await ok('plans: no token → 401', async () => assert.equal((await call('/plans/standard', { m: 'PUT', json: goodPlan })).status, 401))
+await ok('plans: admin sees all three cards with the Free price label', async () => {
+  const j: any = await (await call('/plans', { t: 'tadmin' })).json()
+  assert.deepEqual(j.cards.map((c: any) => c.id), ['free', 'standard', 'premium']); assert.equal(j.stored, true); assert.equal(j.prices.free, 'Free')
+})
+await ok('plans: admin edits Standard → saved and returned', async () => {
+  const r = await call('/plans/standard', { t: 'tadmin', m: 'PUT', json: goodPlan }); assert.equal(r.status, 200)
+  const j: any = await r.json(); assert.equal(j.card.name, 'Standard Plus'); assert.deepEqual(j.card.features, ['Eligible premium books', 'Offline notes'])
+  const row = db.plan_settings.find((x) => x.plan === 'standard'); assert.equal(row.name, 'Standard Plus'); assert.equal(row.is_visible, true)
+  assert.equal(db.plan_settings.filter((x) => x.plan === 'standard').length, 1, 'updated in place, no duplicate row')
+})
+await ok('plans: hiding a paid plan works, the Free plan cannot be hidden (400)', async () => {
+  assert.equal((await call('/plans/premium', { t: 'tadmin', m: 'PUT', json: { ...goodPlan, name: 'Premium', visible: false } })).status, 200)
+  assert.equal(db.plan_settings.find((x) => x.plan === 'premium').is_visible, false)
+  assert.equal((await call('/plans/free', { t: 'tadmin', m: 'PUT', json: { ...goodPlan, name: 'Free', visible: false } })).status, 400)
+  assert.equal(db.plan_settings.find((x) => x.plan === 'free').is_visible, true)
+})
+await ok('plans: validation rejects bad input (400) and changes nothing', async () => {
+  const before = JSON.stringify(db.plan_settings)
+  const bad = [
+    { ...goodPlan, name: 'A' }, { ...goodPlan, name: 'x'.repeat(31) }, { ...goodPlan, blurb: 'y'.repeat(121) },
+    { ...goodPlan, features: [] }, { ...goodPlan, features: Array.from({ length: 9 }, (_, i) => `Feature number ${i}`) },
+    { ...goodPlan, features: ['ok feature', 'no'] }, { ...goodPlan, features: ['z'.repeat(91)] }, { ...goodPlan, visible: 'yes' }, { name: 'Only name' },
+  ]
+  for (const b of bad) assert.equal((await call('/plans/standard', { t: 'tadmin', m: 'PUT', json: b })).status, 400, JSON.stringify(b).slice(0, 60))
+  assert.equal((await call('/plans/gold', { t: 'tadmin', m: 'PUT', json: goodPlan })).status, 400, 'unknown plan id')
+  assert.equal(JSON.stringify(db.plan_settings), before)
+})
+await ok('plans: text is stored as plain text (markup is not interpreted by the server)', async () => {
+  const r = await call('/plans/standard', { t: 'tadmin', m: 'PUT', json: { ...goodPlan, features: ['<b>bold</b> test'] } }); assert.equal(r.status, 200)
+  assert.equal(db.plan_settings.find((x) => x.plan === 'standard').features[0], '<b>bold</b> test')
+})
+await ok('plans: a missing row is created on save', async () => {
+  db.plan_settings = db.plan_settings.filter((x) => x.plan !== 'premium')
+  assert.equal((await call('/plans/premium', { t: 'tadmin', m: 'PUT', json: { ...goodPlan, name: 'Premium' } })).status, 200)
+  assert.equal(db.plan_settings.filter((x) => x.plan === 'premium').length, 1)
 })
 await ok('error bodies never leak internals', async () => { const r = await call('/nope', { t: 'tadmin' }); assert.equal(r.status, 404); assert.ok(!(await r.text()).includes('mock:')) })
 
