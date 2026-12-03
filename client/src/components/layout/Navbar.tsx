@@ -60,9 +60,29 @@ function AccountMenu() {
       {open && (
         <div
           role="menu"
-          className="rise absolute right-0 mt-2 w-56 rounded-2xl border border-line bg-surface p-1.5 shadow-card"
+          className="rise absolute right-0 mt-2 max-h-[80vh] w-60 overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-card"
         >
           <p className="truncate px-3 py-2 text-xs text-muted">{user?.email}</p>
+          {/* Small screens have no top links, so the site pages live here (replaces the 3-line button when logged in). */}
+          <div className="lg:hidden">
+            <p className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted">Browse</p>
+            {LINKS.map((l) => (
+              <NavLink
+                key={l.to}
+                role="menuitem"
+                to={l.to}
+                end={l.end}
+                onClick={() => setOpen(false)}
+                className={({ isActive }) =>
+                  `menu-item block rounded-xl px-3 py-2 text-sm ${isActive ? 'bg-primary/15 font-semibold text-link' : 'text-ink hover:bg-surface-2'}`
+                }
+              >
+                {l.label}
+              </NavLink>
+            ))}
+            <div className="my-1.5 border-t border-line" />
+            <p className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted">My account</p>
+          </div>
           <Link
             role="menuitem"
             to="/dashboard"
@@ -115,10 +135,9 @@ function AccountMenu() {
 
 export function Navbar() {
   const { theme, toggle } = useTheme()
-  const { user, profile, loading, signOut } = useAuth()
+  const { user, loading } = useAuth()
   const [open, setOpen] = useState(false)
   const location = useLocation()
-  const navigate = useNavigate()
 
   // Close the mobile menu whenever the route changes.
   useEffect(() => setOpen(false), [location.pathname])
@@ -170,16 +189,18 @@ export function Navbar() {
               </div>
             ))}
 
-          <button
-            type="button"
-            onClick={() => setOpen((o) => !o)}
-            aria-expanded={open}
-            aria-controls="mobile-menu"
-            aria-label={open ? 'Close menu' : 'Open menu'}
-            className="hover-lift grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink lg:hidden"
-          >
-            {open ? <X size={20} /> : <Menu size={20} />}
-          </button>
+          {!user && (
+            <button
+              type="button"
+              onClick={() => setOpen((o) => !o)}
+              aria-expanded={open}
+              aria-controls="mobile-menu"
+              aria-label={open ? 'Close menu' : 'Open menu'}
+              className="hover-lift grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink lg:hidden"
+            >
+              {open ? <X size={20} /> : <Menu size={20} />}
+            </button>
+          )}
         </div>
       </nav>
 
@@ -196,46 +217,7 @@ export function Navbar() {
                 </NavLink>
               </li>
             ))}
-            {!loading &&
-              (user ? (
-                <>
-                  <li>
-                    <NavLink to="/dashboard" className={(s) => `${linkClass(s)} block !rounded-2xl !py-2.5`}>
-                      Dashboard
-                    </NavLink>
-                  </li>
-                  {profile?.role === 'admin' && (
-                    <li>
-                      <NavLink to="/admin" className={(s) => `${linkClass(s)} block !rounded-2xl !py-2.5`}>Admin</NavLink>
-                    </li>
-                  )}
-                  <li>
-                    <NavLink to="/notifications" className={(s) => `${linkClass(s)} block !rounded-2xl !py-2.5`}>Notifications</NavLink>
-                  </li>
-                  <li>
-                    <NavLink to="/account" className={(s) => `${linkClass(s)} block !rounded-2xl !py-2.5`}>
-                      Account
-                    </NavLink>
-                  </li>
-                  <li>
-                    <NavLink to="/subscription" className={(s) => `${linkClass(s)} block !rounded-2xl !py-2.5`}>
-                      Subscription
-                    </NavLink>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await signOut()
-                        navigate('/')
-                      }}
-                      className="block w-full rounded-2xl px-3.5 py-2.5 text-left text-sm font-medium text-muted hover:bg-surface-2 hover:text-ink"
-                    >
-                      Log out
-                    </button>
-                  </li>
-                </>
-              ) : (
+            {!loading && !user && (
                 <>
                   <li>
                     <NavLink to="/login" className={(s) => `${linkClass(s)} block !rounded-2xl !py-2.5`}>
@@ -248,7 +230,7 @@ export function Navbar() {
                     </NavLink>
                   </li>
                 </>
-              ))}
+              )}
           </ul>
         </div>
       )}
